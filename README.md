@@ -48,7 +48,7 @@ scripts/             版本号一致性等仓库校验脚本
 ### 1. 安装依赖与配置
 
 ```bash
-git clone https://github.com/OWNER/REPO.git classplus && cd classplus
+git clone https://github.com/OpenWTU/ClassPlus.git classplus && cd classplus
 pnpm install
 cp apps/api/.env.example apps/api/.env
 # 修改 apps/api/.env 里的 DATABASE_URL 与 JWT_SECRET

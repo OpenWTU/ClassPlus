@@ -19,5 +19,6 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @classplus/db generate
+      - run: pnpm -r --filter=./packages/* build
       - run: pnpm --filter @classplus/api test
       - run: pnpm --filter @classplus/web lint

@@ -1,0 +1,25 @@
+[Unit]
+Description=ClassPlus API (NestJS)
+After=network-online.target postgresql.service redis-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=classplus
+Group=classplus
+WorkingDirectory=/opt/classplus/api
+EnvironmentFile=/etc/classplus/api.env
+ExecStart=/usr/bin/node dist/main.js
+Restart=always
+RestartSec=3
+Environment=NODE_OPTIONS=--max-old-space-size=320
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/opt/classplus /var/lib/classplus
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

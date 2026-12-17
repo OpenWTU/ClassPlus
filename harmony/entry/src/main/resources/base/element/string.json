@@ -1,0 +1,24 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "ClassPlus 鸿蒙壳"
+    },
+    {
+      "name": "ability_desc",
+      "value": "ClassPlus"
+    },
+    {
+      "name": "reason_location",
+      "value": "用于课堂签到的位置校验"
+    },
+    {
+      "name": "reason_camera",
+      "value": "用于扫描签到二维码"
+    },
+    {
+      "name": "reason_keep_running",
+      "value": "用于签到提醒与实时连接"
+    }
+  ]
+}

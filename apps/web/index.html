@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#1d4ed8" />
+    <meta name="description" content="ClassPlus · 班级站群：签到、报名、积分、请假、通知、课表、网盘。" />
+
+    <!-- PWA -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icons/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon-180.png" sizes="180x180" />
+    <!--
+      iOS 主屏：capable + black-translucent 配合 viewport-fit=cover 才能拿到
+      env(safe-area-inset-top) 的真实值；status-bar-style 必须是
+      black-translucent，否则顶部会留一条 Safari 的白边。
+    -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="ClassPlus" />
+    <meta name="format-detection" content="telephone=no" />
+
+    <title>ClassPlus · 班级站群</title>
+
+    <script>
+      // 主题预热：避免暗色模式首屏闪白。key 与 src/lib/theme.tsx 保持一致。
+      (function () {
+        try {
+          var saved = localStorage.getItem('cp_theme');
+          var dark =
+            saved === 'dark' ||
+            (saved !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          document.documentElement.classList.toggle('dark', dark);
+          document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+        } catch (e) {
+          /* ignore */
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+
+    <noscript>
+      <div style="max-width: 32rem; margin: 4rem auto; padding: 0 1.5rem; font-family: system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif; line-height: 1.7; color: #1f2937">
+        <h1 style="font-size: 1.25rem; margin: 0 0 0.75rem">需要开启 JavaScript</h1>
+        <p style="margin: 0 0 0.5rem">ClassPlus 是一个网页应用，需要 JavaScript 才能运行。</p>
+        <p style="margin: 0; color: #6b7280">请在浏览器设置里开启 JavaScript 后刷新本页。</p>
+      </div>
+    </noscript>
+
+    <!--
+      白屏兜底（W-O-01）+ 内核门禁（W-C-03）。
+      这两段必须是**纯内联**脚本，不能依赖任何打包产物 ——
+      因为要兜的场景恰恰是"打包产物没加载下来"。
+
+      为什么不用 React 写：
+        chunk 404 时 React 根本没跑起来，任何 React 方案都不可能兜住白屏。
+        只有内联在 HTML 里的同步脚本才在同一次解析里被执行。
+
+      样式全部内联，不依赖 Tailwind 产物（同样理由：CSS 也可能没加载下来）。
+    -->
+    <script>
+      (function () {
+        var shown = false;
+
+        function panel(title, desc, withRetry, removeWhenReady) {
+          if (shown) return;
+          shown = true;
+          var box = document.createElement('div');
+          box.setAttribute('role', 'alert');
+          box.style.cssText = [
+            'position:fixed',
+            'inset:0',
+            'z-index:2147483647',
+            'display:flex',
+            'flex-direction:column',
+            'align-items:center',
+            'justify-content:center',
+            'gap:14px',
+            'padding:32px 24px',
+            'background:#f7f9fb',
+            'color:#1f2937',
+            'font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif',
+            'text-align:center',
+            'line-height:1.65',
+          ].join(';');
+          var h = document.createElement('div');
+          h.textContent = title;
+          h.style.cssText = 'font-size:17px;font-weight:600';
+          var p = document.createElement('div');
+          p.textContent = desc;
+          p.style.cssText = 'font-size:14px;color:#6b7280;max-width:26rem';
+          box.appendChild(h);
+          box.appendChild(p);
+          if (withRetry) {
+            var btn = document.createElement('button');
+            btn.textContent = '重新加载';
+            btn.style.cssText = [
+              'margin-top:6px',
+              'padding:9px 22px',
+              'border:0',
+              'border-radius:10px',
+              'background:#1d4ed8',
+              'color:#fff',
+              'font-size:14px',
+              'cursor:pointer',
+            ].join(';');
+            btn.onclick = function () {
+              location.reload();
+            };
+            box.appendChild(btn);
+          }
+          document.body.appendChild(box);
+          /*
+            首屏加载慢时，React 可能在 5 秒检查之后才挂载。
+            这块兜底是 fixed 全屏层，不主动撤掉会一直盖住已经加载成功的页面。
+          */
+          if (removeWhenReady) {
+            var readyTimer = setInterval(function () {
+              var root = document.getElementById('root');
+              if (root && root.childElementCount > 0) {
+                clearInterval(readyTimer);
+                box.remove();
+                shown = false;
+              }
+            }, 250);
+          }
+        }
+
+        /* ---------- 内核门禁 ---------- */
+        /* 实测倒推的下限：CSS 里的 color-mix() 要 Chrome 111，
+           @property 要 Safari 16.4。不支持时直接说清楚，
+           而不是让用户看一屏没有样式的裸文字。 */
+        try {
+          var ok =
+            window.CSS &&
+            CSS.supports &&
+            CSS.supports('color', 'color-mix(in srgb, red 50%, blue)') &&
+            CSS.supports('color', 'oklch(50% 0.1 250)');
+          if (!ok) {
+            panel(
+              '浏览器版本太旧',
+              'ClassPlus 需要较新的浏览器才能正常显示。请升级 Chrome、Edge、Safari 或系统 WebView 后重试；也可以换一台设备打开。',
+              false,
+            );
+            return;
+          }
+        } catch (e) {
+          /* 检查本身失败 → 不拦，让页面自己跑 */
+        }
+
+        /* ---------- 入口 chunk 加载失败 ---------- */
+        /* 捕获 script 的 error（用捕获阶段，因为资源错误不冒泡） */
+        window.addEventListener(
+          'error',
+          function (e) {
+            var t = e.target;
+            if (!t || t.tagName !== 'SCRIPT') return;
+            panel(
+              '页面没加载完',
+              '网络不稳或服务刚更新过。点下面重新加载一般就好；如果反复失败，请稍后再试。',
+              true,
+            );
+          },
+          true,
+        );
+
+        /* ---------- 运行时白屏检测（W-O-02） ---------- */
+        /* 5 秒后 #root 还是空的，说明 React 没渲染出来 → 兜底 */
+        setTimeout(function () {
+          var root = document.getElementById('root');
+          if (root && root.childElementCount === 0) {
+            panel(
+              '页面没有显示出来',
+              '可能是网络问题或浏览器兼容性。点下面重新加载；如果一直这样，请把这段文字告诉班长。',
+              true,
+              true,
+            );
+          }
+        }, 5000);
+
+        /* ---------- 暴露兜底给外部（排障脚本） ---------- */
+        window.__cpShowFallback = panel;
+      })();
+    </script>
+
+    <!--__CP_BUILD__-->
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

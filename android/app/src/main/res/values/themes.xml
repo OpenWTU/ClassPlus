@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      主题要 NoActionBar：壳里不该出现原生标题栏，
+      网页自己画了顶栏，多一条会重复且吃掉安全区。
+      windowLightStatusBar 让状态栏图标变深色（浅色背景下的可读性）。
+    -->
+    <style name="Theme.ClassPlus" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/brand</item>
+        <item name="colorPrimaryDark">@color/brand_dark</item>
+        <item name="colorAccent">@color/brand</item>
+        <item name="android:windowBackground">@android:color/white</item>
+    </style>
+</resources>

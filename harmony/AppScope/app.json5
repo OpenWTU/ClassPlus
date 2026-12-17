@@ -1,0 +1,21 @@
+{
+  "app": {
+    /*
+      **必须与 Android 的包名不同** —— AppGallery Connect 的硬规则：
+      HarmonyOS 应用包名不能和任何已有 Android 应用包名重复
+      （Android 侧是 `cn.lizishuo.classplus`）。
+
+      后缀为什么是 `.huawei` 而不是 `.harmony`：**`harmony` 是保留关键字，
+      AGC 建 APP ID 时直接不让填**（实测）。`.huawei` 能过校验，就按这个来。
+
+      这个值必须与 AGC「新建 APP ID」里填的**完全一致**，否则真机安装
+      会报包名/签名不匹配 —— 包名与签名证书绑定，建完不要再改。
+    */
+    "bundleName": "cn.lizishuo.classplus.huawei",
+    "vendor": "ClassPlus",
+    "versionCode": 100,
+    "versionName": "1.0.0",
+    "icon": "$media:app_icon",
+    "label": "$string:app_name"
+  }
+}

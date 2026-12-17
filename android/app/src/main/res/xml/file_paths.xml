@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  FileProvider 路径白名单。
+  只暴露「下载」子目录下的 APK —— 不要把整个 files 目录暴露出去，
+  那等于把内部数据交给任何拿到 content:// 的应用。
+-->
+<paths>
+    <external-files-path
+        name="update_downloads"
+        path="Download/" />
+</paths>

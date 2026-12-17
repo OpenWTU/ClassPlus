@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  4×2 签到卡的元数据 —— Glance 版。
+
+  尺寸换算和旧版一致：Grid 换算是 `(格数 × 70) - 30` dp，
+  4 格宽 → 250dp，2 格高 → 110dp；`minHeight` 仍取 140dp，
+  因为右栏「状态 + 焦点数值 + 按钮」竖排需要这个高度，110dp 会把按钮压没。
+
+  唯一的结构性差别是 `initialLayout`：必须指向 Glance 自带的
+  `glance_default_loading_layout`。Glance 的首帧是异步的（要先读本地快照），
+  系统在它之前显示这一帧；指向自己的布局不会崩，但会闪一下假内容。
+
+  不再设置 `previewLayout` —— Glance 组件没有同步可画的静态布局，
+  旧的那份手写预览 XML 已随迁移删除。选择器里显示应用图标与描述。
+-->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:initialLayout="@layout/glance_default_loading_layout"
+    android:minWidth="250dp"
+    android:minHeight="140dp"
+    android:targetCellWidth="4"
+    android:targetCellHeight="2"
+    android:minResizeWidth="250dp"
+    android:minResizeHeight="140dp"
+    android:resizeMode="horizontal|vertical"
+    android:updatePeriodMillis="1800000"
+    android:widgetCategory="home_screen"
+    android:description="@string/widget_large_description" />

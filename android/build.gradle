@@ -1,0 +1,24 @@
+/*
+ * 根构建脚本。
+ *
+ * ## AGP 9 起 Kotlin 支持内置
+ *
+ * 从 AGP 9.0 开始，Kotlin 编译由 AGP 自己接管，**不再需要**
+ * `org.jetbrains.kotlin.android` 插件。再加会直接报：
+ *   "The 'org.jetbrains.kotlin.android' plugin is no longer required
+ *    for Kotlin support since AGP 9.0"
+ *
+ * 所以这里只留 AGP 一个插件。Kotlin 编译器版本由 AGP 自带的那份决定，
+ * 想固定就写 `androidComponents`/`kotlin` DSL，但一般不用管。
+ */
+plugins {
+    id 'com.android.application' version '9.5.3' apply false
+    /*
+     * Compose 编译器插件。Glance 的小组件用 `@Composable` 写，
+     * 没有它连编译都过不去（Kotlin 2.0 起编译器插件是独立分发的）。
+     *
+     * 版本必须与 AGP 9 内置的 Kotlin **完全一致**，否则报
+     * "Compose Compiler ... incompatible with Kotlin"。AGP 9.5.3 带的是 2.2.10。
+     */
+    id 'org.jetbrains.kotlin.plugin.compose' version '2.2.10' apply false
+}

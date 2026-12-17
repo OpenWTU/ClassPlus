@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="ClassPlus">
+  <!-- 学士帽。与 icons/*.png 同源：菱形帽板 + 倒梯形帽体 + 右侧帽穗 -->
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1D4ED8" />
+      <stop offset="1" stop-color="#1E3A8A" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#g)" />
+  <!-- 帽板 -->
+  <path d="M32 15 L51 24 L32 33 L13 24 Z" fill="#fff" />
+  <!-- 帽体 -->
+  <path d="M22.5 27.5 L41.5 27.5 L44.5 44 L19.5 44 Z" fill="#fff" />
+  <!-- 帽穗 -->
+  <path d="M46 24 L46 34" stroke="#fff" stroke-width="2" stroke-linecap="round" />
+  <ellipse cx="46" cy="36.5" rx="2.6" ry="3.4" fill="#fff" />
+</svg>

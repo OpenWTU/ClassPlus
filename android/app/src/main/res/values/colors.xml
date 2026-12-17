@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  只剩三个与**启动画面**相关的颜色。
+
+  小组件配色已全部迁到 `WidgetTheme.kt` 的 Material 3 语义角色
+  （在这里写十六进制会和主题里那份漂移，所以不重复定义）。
+-->
+<resources>
+    <!-- 与网页的 cp-primary 变量保持一致，避免启动瞬间的颜色跳变 -->
+    <color name="brand">#1D4ED8</color>
+    <color name="brand_dark">#1E40AF</color>
+    <!-- 与网页暗色 ‐‐cp-bg 对齐，避免冷启动闪白 -->
+    <color name="bg_night">#0B0F14</color>
+</resources>

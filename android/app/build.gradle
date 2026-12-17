@@ -1,0 +1,153 @@
+plugins {
+    id 'com.android.application'
+    // AGP 9 内置 Kotlin，不要再加 org.jetbrains.kotlin.android
+    // 但 Compose 编译器插件仍要显式加（Glance 依赖它）
+    id 'org.jetbrains.kotlin.plugin.compose'
+}
+
+/*
+ * 包名与版本号都可以在命令行覆盖，**不要改这个文件里的默认值之外的地方**：
+ *
+ *   ./gradlew assembleRelease -PappPackage=com.example.classplus.legacy -PappVersionCode=37
+ *
+ * 为什么要可覆盖：
+ *   旧壳（com.example.classplus.legacy）的签名 keystore 目前下落不明。
+ *   · 找到了旧 keystore → 用 appPackage=com.example.classplus.legacy 打包，31 人原地升级
+ *   · 找不到 → 用默认的 cn.lizishuo.classplus，31 人重装一次
+ *   把选择留到构建时，而不是现在写死。
+ */
+def appPackage = (project.findProperty('appPackage') ?: 'cn.lizishuo.classplus').toString()
+/*
+ * versionCode 编码规则（2026-12-09 起）：major*1000 + minor*100 + patch
+ *   1.1.0 → 1100，1.1.1 → 1101，1.2.0 → 1200
+ *
+ * 为什么从 126 跳到 1100 而不是 127：
+ *   旧序列 100…126 编码的是 1.0.0…1.0.26（10 + patch），再往上就撞到
+ *   三次方涨不动的天花板；而且 1.1.0 作为**稳定版里程碑**必须能在
+ *   versionCode 上明确高于所有 1.0.x 预览版，否则装了 1.1.0 测试包的机器
+ *   还会被判断为「有新版本」。
+ *   1100 同时满足「高于 126」和「以后 1.1.x / 1.2.x 继续单调递增」。
+ */
+def appVersionCode = (project.findProperty('appVersionCode') ?: '1133').toString().toInteger()
+def appVersionName = (project.findProperty('appVersionName') ?: '1.3.3').toString()
+
+/*
+ * 对外域名（唯一配置点）：
+ *   优先级：-PappBaseUrl=... > 环境变量 APP_BASE_URL > 默认
+ * 写进 BuildConfig.BASE_URL，运行期不再出现硬编码域名。
+ *
+ * ⚠️ 必须是 classplus.example.com —— 旧壳默认的 class.example.com 是另一个站。
+ *    错了不会报错，只会表现为"桥全部失效 + 定位一直被拒 + 站内链接跳浏览器"，
+ *    是最难排查的一类故障。
+ */
+def appBaseUrl = (project.findProperty('appBaseUrl')
+        ?: System.getenv('APP_BASE_URL')
+        ?: 'https://classplus.example.com/').toString().trim()
+if (!appBaseUrl.endsWith('/')) appBaseUrl = appBaseUrl + '/'
+
+/*
+ * 统一认证（Casdoor）域名。
+ * 只加进 WebView 的**导航白名单**（让 SSO 在 App 内闭环），
+ * 不加入 JS 桥的信任白名单 —— 那是两回事，见 MainActivity 的注释。
+ */
+def appSsoHost = (project.findProperty('appSsoHost')
+        ?: System.getenv('APP_SSO_HOST')
+        ?: 'sso.example.com').toString().trim()
+
+/*
+ * 签名：优先用 keystore.properties（不进 git）。
+ * 没有就直接打成未签名的 release —— 报错比默默签名成 debug key 更安全，
+ * 因为后者会让"以为发了正式版"变成事实上的不可能升级。
+ */
+def keystoreProps = new Properties()
+def keystoreFile = rootProject.file('keystore.properties')
+if (keystoreFile.exists()) {
+    keystoreProps.load(new FileInputStream(keystoreFile))
+}
+
+android {
+    namespace appPackage
+    compileSdk 37
+
+    defaultConfig {
+        applicationId appPackage
+        minSdk 26
+        targetSdk 37
+        versionCode appVersionCode
+        versionName appVersionName
+        resourceConfigurations += ['zh', 'en']
+        buildConfigField 'String', 'BASE_URL', "\"${appBaseUrl}\""
+        buildConfigField 'String', 'SSO_HOST', "\"${appSsoHost}\""
+        /*
+         * 桥契约版本。网页用 `bridgeVersion() >= 1 && isTrusted()` 判定
+         * "这是不是一个可信的新壳"。加方法时 +1，删/改语义时才需要网页配合。
+         */
+        buildConfigField 'int', 'BRIDGE_VERSION', '2'
+    }
+
+    if (keystoreProps['storeFile']) {
+        signingConfigs {
+            release {
+                storeFile rootProject.file(keystoreProps['storeFile'])
+                storePassword keystoreProps['storePassword']
+                keyAlias keystoreProps['keyAlias']
+                keyPassword keystoreProps['keyPassword']
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            applicationIdSuffix '.debug'
+            versionNameSuffix '-debug'
+            debuggable true
+        }
+        release {
+            if (keystoreProps['storeFile']) signingConfig signingConfigs.release
+            /*
+             * 不开混淆：主体是 WebView + JS 桥，
+             * `@JavascriptInterface` 的方法名被混淆后网页就调不到了。
+             * 真要混淆必须逐条 keep 那 28 个方法 —— 收益远小于风险。
+             */
+            minifyEnabled false
+            shrinkResources false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    buildFeatures {
+        buildConfig true
+        // Glance 用 @Composable 写法，必须开 Compose 编译器
+        compose true
+    }
+
+    lint {
+        // 安全类问题必须阻断；warning 不拦
+        abortOnError true
+        checkReleaseBuilds true
+    }
+}
+
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.6.1'
+    implementation 'androidx.core:core-ktx:1.12.0'
+    implementation 'androidx.webkit:webkit:1.10.0'
+    // 15 分钟保底轮询 + 开机恢复
+    implementation 'androidx.work:work-runtime-ktx:2.9.0'
+    // refresh token 加密存储（Keystore 背书）
+    implementation 'androidx.security:security-crypto:1.1.0-alpha06'
+    // 实时通知长连接与 APK 下载
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    // Glance：声明式小组件（Compose 写法 → 编译成 RemoteViews）
+    implementation 'androidx.glance:glance-appwidget:1.2.0'
+    implementation 'androidx.glance:glance-material3:1.2.0'
+    /*
+      material3 在 glance-material3 的 POM 里是 **runtime scope** ——
+      运行时本来就在 APK 里（不会增加体积），但没进编译期 classpath，
+      所以用不了 `lightColorScheme()`。显式声明一次把它拉进编译期。
+    */
+    implementation 'androidx.compose.material3:material3:1.0.0'
+}

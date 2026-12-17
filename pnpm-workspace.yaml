@@ -1,0 +1,15 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+
+allowBuilds:
+  '@prisma/client': true
+  '@prisma/engines': true
+  '@scarf/scarf': true
+  esbuild: true
+  msgpackr-extract: true
+  prisma: true
+
+# pnpm 12 的「最小发布年龄」策略会拒绝锁文件里较新的条目（如 rollup 4.69.1）。
+# 本项目锁文件由我们自己维护，显式放行以免部署时被拦。
+minimumReleaseAge: 0

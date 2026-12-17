@@ -1,0 +1,1090 @@
+// ClassPlus · 数据模型（单一 public schema，表名按域前缀）
+//
+// 与 docs/00-项目总方案.md 的差异：方案写的是「PG 原生 schema 分域 + Prisma multiSchema」，
+// 落地改为 public + 表名前缀（identity_* / activity_* / checkin_* ...）。
+// 原因：multiSchema 需手工维护 schema 存在性，迁移与备份链路更脆；前缀方案零风险且
+// 同样保持域隔离。域边界靠代码（模块互不查对方表）而不是靠 schema。此偏差已记入
+// docs/00 的变更记录。
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ===========================================================================
+// identity · 身份与组织
+// ===========================================================================
+
+enum Gender {
+  unknown
+  male
+  female
+  other
+}
+
+enum PersonStatus {
+  active // 在读
+  suspended // 休学
+  left // 离班/转出
+}
+
+enum OrgType {
+  college
+  department
+  grade
+  class
+}
+
+enum MemberRole {
+  guest
+  member
+  officer
+  admin
+}
+
+enum GrantRoleType {
+  cross_class_admin
+  platform_admin
+  super_admin
+  site_admin
+  college_admin
+}
+
+enum ScopeType {
+  global
+  college
+  grade
+  class
+  site
+}
+
+model Person {
+  id     BigInt       @id @default(autoincrement())
+  sno    String       @unique @db.VarChar(32)
+  name   String       @db.VarChar(64)
+  gender Gender       @default(unknown)
+  phone  String?      @db.VarChar(20)
+  email  String?      @db.VarChar(128)
+  status PersonStatus @default(active)
+
+  accounts    Account[]
+  extras      PersonExtra[]
+  memberships Membership[]
+  grants      GrantRole[]
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([name])
+  @@index([status])
+  @@map("identity_person")
+}
+
+model Account {
+  id                 BigInt    @id @default(autoincrement())
+  personId           BigInt    @map("person_id")
+  provider           String    @db.VarChar(24) // local | casdoor | passkey
+  subject            String    @db.VarChar(96)
+  passwordHash       String?   @map("password_hash") @db.VarChar(255)
+  mustChangePassword Boolean   @default(true) @map("must_change_password")
+  lastLoginAt        DateTime? @map("last_login_at") @db.Timestamptz(3)
+  disabledAt         DateTime? @map("disabled_at") @db.Timestamptz(3)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  person   Person    @relation(fields: [personId], references: [id], onDelete: Cascade)
+  sessions Session[]
+
+  @@unique([provider, subject])
+  @@index([personId])
+  @@map("identity_account")
+}
+
+model PersonExtra {
+  personId BigInt  @map("person_id")
+  k        String  @db.VarChar(32)
+  v        String? @db.VarChar(255)
+
+  person Person @relation(fields: [personId], references: [id], onDelete: Cascade)
+
+  @@id([personId, k])
+  @@map("identity_person_extra")
+}
+
+model OrgUnit {
+  id        BigInt  @id @default(autoincrement())
+  parentId  BigInt? @map("parent_id")
+  type      OrgType
+  code      String  @unique @db.VarChar(32)
+  name      String  @db.VarChar(96)
+  path      String  @db.VarChar(255)
+  term      String? @db.VarChar(32)
+  sortOrder Int     @default(0) @map("sort_order")
+  status    String  @default("active") @db.VarChar(16)
+
+  memberships Membership[]
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([parentId])
+  @@index([type])
+  @@map("identity_org_unit")
+}
+
+model Membership {
+  id            BigInt     @id @default(autoincrement())
+  personId      BigInt     @map("person_id")
+  orgUnitId     BigInt     @map("org_unit_id")
+  role          MemberRole @default(member)
+  duty          String?    @db.VarChar(32)
+  effectiveFrom DateTime   @default(now()) @map("effective_from") @db.Timestamptz(3)
+  effectiveTo   DateTime?  @map("effective_to") @db.Timestamptz(3)
+  status        String     @default("active") @db.VarChar(16)
+  grantedBy     String     @map("granted_by") @db.VarChar(32)
+  createdAt     DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  person  Person  @relation(fields: [personId], references: [id], onDelete: Cascade)
+  orgUnit OrgUnit @relation(fields: [orgUnitId], references: [id], onDelete: Cascade)
+
+  @@unique([personId, orgUnitId])
+  @@index([orgUnitId, role])
+  @@map("identity_membership")
+}
+
+model GrantRole {
+  id        BigInt        @id @default(autoincrement())
+  personId  BigInt        @map("person_id")
+  role      GrantRoleType
+  scopeType ScopeType     @map("scope_type")
+  scopeId   String        @map("scope_id") @db.VarChar(64)
+  expiresAt DateTime?     @map("expires_at") @db.Timestamptz(3)
+  grantedBy String        @map("granted_by") @db.VarChar(32)
+  createdAt DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  person Person @relation(fields: [personId], references: [id], onDelete: Cascade)
+
+  @@unique([personId, role, scopeId])
+  @@map("identity_grant_role")
+}
+
+// ===========================================================================
+// platform · 会话、审计、任务
+// ===========================================================================
+
+model Session {
+  id               BigInt    @id @default(autoincrement())
+  accountId        BigInt    @map("account_id")
+  refreshTokenHash String    @unique @map("refresh_token_hash") @db.VarChar(128)
+  ua               String?   @db.VarChar(255)
+  ip               String?   @db.VarChar(64)
+  expiresAt        DateTime  @map("expires_at") @db.Timestamptz(3)
+  revokedAt        DateTime? @map("revoked_at") @db.Timestamptz(3)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId])
+  @@index([expiresAt])
+  @@map("platform_session")
+}
+
+model AuditLog {
+  id         BigInt   @id @default(autoincrement())
+  actorSno   String   @map("actor_sno") @db.VarChar(32)
+  action     String   @db.VarChar(64)
+  targetType String   @map("target_type") @db.VarChar(32)
+  targetId   String   @map("target_id") @db.VarChar(64)
+  before     Json?
+  after      Json?
+  ip         String?  @db.VarChar(64)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([targetType, targetId, createdAt])
+  @@index([actorSno, createdAt])
+  @@map("platform_audit_log")
+}
+
+model JobRun {
+  id         BigInt    @id @default(autoincrement())
+  queue      String    @db.VarChar(48)
+  jobKey     String?   @map("job_key") @db.VarChar(96)
+  status     String    @db.VarChar(16)
+  payload    Json?
+  error      String?
+  startedAt  DateTime? @map("started_at") @db.Timestamptz(3)
+  finishedAt DateTime? @map("finished_at") @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([queue, status])
+  @@map("platform_job_run")
+}
+
+model AppMeta {
+  key       String   @id @db.VarChar(64)
+  value     Json
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("platform_app_meta")
+}
+
+// ===========================================================================
+// activity · 活动主表（唯一真源）
+// ===========================================================================
+
+enum ActivityType {
+  course
+  selfstudy
+  event
+}
+
+enum ActivityStatus {
+  draft
+  open
+  paused
+  closed
+  cancelled
+  archived
+}
+
+model Activity {
+  id             BigInt         @id @default(autoincrement())
+  code           String         @unique @db.VarChar(40)
+  classCode      String         @map("class_code") @db.VarChar(32)
+  type           ActivityType   @default(event)
+  title          String         @db.VarChar(128)
+  description    String?        @db.Text
+  startAt        DateTime       @map("start_at") @db.Timestamptz(3)
+  endAt          DateTime       @map("end_at") @db.Timestamptz(3)
+  status         ActivityStatus @default(draft)
+  /**
+   * 签到策略：windowMin / methods / passcode / fence / allowCheckout / enforceRoster
+   */
+  policy         Json?
+  /// 是否启用签到。纯报名型活动（报名分组、报名宣讲等）为 false：
+  /// 只出现在报名页，不进签到页，也不接受任何签到请求。
+  checkinEnabled Boolean        @default(true) @map("checkin_enabled")
+  /**
+   * 签到开始提醒已推送的时刻（null = 未推）。
+   * 每场活动只推一次；用 DB 标记而不是内存/游标 —— 服务重启后不会重发。
+   */
+  checkinRemindedAt  DateTime? @map("checkin_reminded_at") @db.Timestamptz(3)
+  /**
+   * 签退开始提醒已推送的时刻。只有 `policy.allowCheckout = true` 的活动会写。
+   */
+  checkoutRemindedAt DateTime? @map("checkout_reminded_at") @db.Timestamptz(3)
+  /**
+   * 计分策略：category / eventPoints / countAbsent / countLate / countEarly
+   */
+  scorePolicy    Json?          @map("score_policy")
+  /**
+   * 报名：同一个人在这场活动里**最多报几个组别**。
+   *
+   * 旧报名站是 `events.max_groups_per_user`（默认 2）。迁移时漏了这一列，
+   * 导致「一人包揽所有组别」没有任何约束 —— 前端也没有任何提示。
+   *
+   * 0 表示不限制。组别自身的 `perUserLimit` 管的是「同一组能报几次」，
+   * 这一列管的是「跨组能报几个」，两者正交。
+   */
+  signupMaxGroups Int           @default(2) @map("signup_max_groups")
+  createdBy      String         @map("created_by") @db.VarChar(32)
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  checkins   CheckinRecord[]
+  presence   CheckinPresence[]
+  groups     SignupGroup[]
+  scoreMeta  ScoreMeta?
+  envSamples CheckinEnvSample[]
+
+  @@index([classCode, startAt])
+  @@index([status])
+  @@map("activity_activity")
+}
+
+// ===========================================================================
+// checkin · 签到
+// ===========================================================================
+
+enum CheckinStatus {
+  present
+  late
+  early
+  absent
+  leave
+}
+
+enum CheckinMethod {
+  qr
+  passcode
+  manual
+  /// 定位签到：仅凭坐标 + 围栏判定，不需要扫码/口令
+  location
+  /// 个人反向码：学生出示自己的码，由班委扫后代登记（班委权限）
+  reverse_qr
+  import
+}
+
+/// 记录审批态：pending 高风险待审 / approved 通过 / rejected 补签被驳回 / revoked 本次打卡作废
+enum CheckinReviewStatus {
+  pending
+  approved
+  rejected
+  revoked
+}
+
+model CheckinRecord {
+  id           BigInt              @id @default(autoincrement())
+  activityId   BigInt              @map("activity_id")
+  personSno    String              @map("person_sno") @db.VarChar(32)
+  displayName  String              @map("display_name") @db.VarChar(64)
+  status       CheckinStatus       @default(present)
+  direction    String              @default("in") @db.VarChar(8) // in | out
+  method       CheckinMethod       @default(qr)
+  checkedAt    DateTime            @default(now()) @map("checked_at") @db.Timestamptz(3)
+  ip           String?             @db.VarChar(64)
+  deviceHash   String?             @map("device_hash") @db.VarChar(64)
+  remark       String?             @db.VarChar(200)
+  operatorSno  String?             @map("operator_sno") @db.VarChar(32)
+  /**
+   * 审批态；高风险记录落 pending，班委审后才能算数
+   */
+  reviewStatus CheckinReviewStatus @default(approved) @map("review_status")
+  reviewedBy   String?             @map("reviewed_by") @db.VarChar(32)
+  reviewedAt   DateTime?           @map("reviewed_at") @db.Timestamptz(3)
+  reviewNote   String?             @map("review_note") @db.VarChar(200)
+  /**
+   * 定位签到时距围栏圆心的米数
+   */
+  distM        Int?                @map("dist_m")
+  accuracy     Int?
+
+  activity Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+
+  @@unique([activityId, personSno, direction])
+  @@index([activityId, status])
+  @@index([activityId, direction, reviewStatus])
+  @@map("checkin_record")
+}
+
+/// 挑战码消费台账：粒度「人×码」。
+/// 大屏一张码全班扫是刚需，不能整码一次性消费，也不能只记全局计数。
+model CheckinChallengeUse {
+  id          BigInt   @id @default(autoincrement())
+  challengeId BigInt   @map("challenge_id")
+  personSno   String   @map("person_sno") @db.VarChar(32)
+  usedAt      DateTime @default(now()) @map("used_at") @db.Timestamptz(3)
+
+  challenge CheckinChallenge @relation(fields: [challengeId], references: [id], onDelete: Cascade)
+
+  @@unique([challengeId, personSno])
+  @@map("checkin_challenge_use")
+}
+
+model CheckinChallenge {
+  id         BigInt                @id @default(autoincrement())
+  activityId BigInt                @map("activity_id")
+  token      String                @unique @db.VarChar(64)
+  maxUses    Int                   @default(1) @map("max_uses")
+  usedCount  Int                   @default(0) @map("used_count")
+  expiresAt  DateTime              @map("expires_at") @db.Timestamptz(3)
+  createdAt  DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  uses       CheckinChallengeUse[]
+
+  @@index([activityId])
+  @@index([expiresAt])
+  @@map("checkin_challenge")
+}
+
+model DeviceFingerprint {
+  id         BigInt   @id @default(autoincrement())
+  personSno  String   @map("person_sno") @db.VarChar(32)
+  deviceHash String   @map("device_hash") @db.VarChar(64)
+  ua         String?  @db.VarChar(255)
+  firstSeen  DateTime @default(now()) @map("first_seen") @db.Timestamptz(3)
+  lastSeen   DateTime @default(now()) @map("last_seen") @db.Timestamptz(3)
+
+  @@unique([personSno, deviceHash])
+  @@index([deviceHash])
+  @@map("checkin_device")
+}
+
+model RiskEvent {
+  id         BigInt   @id @default(autoincrement())
+  activityId BigInt?  @map("activity_id")
+  personSno  String   @map("person_sno") @db.VarChar(32)
+  kind       String   @db.VarChar(32) // shared_device | out_of_fence | too_fast | passcode_leak
+  level      String   @default("warn") @db.VarChar(16)
+  detail     Json?
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([activityId])
+  @@index([personSno, createdAt])
+  @@map("checkin_risk_event")
+}
+
+// ===========================================================================
+// signup · 报名
+// ===========================================================================
+
+enum SignupMode {
+  M1 // 满即拒
+  M2 // 满员转候补
+  M3 // pending 不占位，审核时竞争
+  M4 // 审核通过无条件 confirmed
+  M5 // 仅后台代报
+}
+
+enum RegistrationStatus {
+  pending
+  confirmed
+  waitlist
+  rejected
+  cancelled
+}
+
+model SignupGroup {
+  id            BigInt     @id @default(autoincrement())
+  activityId    BigInt     @map("activity_id")
+  name          String     @db.VarChar(64)
+  description   String?    @db.VarChar(255)
+  capacity      Int
+  mode          SignupMode @default(M1)
+  perUserLimit  Int        @default(1) @map("per_user_limit")
+  allowWaitlist Boolean    @default(true) @map("allow_waitlist")
+  mutexKey      String     @default("") @map("mutex_key") @db.VarChar(32)
+  extraFields   Json?      @map("extra_fields")
+  sortOrder     Int        @default(0) @map("sort_order")
+  createdAt     DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  activity      Activity       @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  registrations Registration[]
+
+  @@unique([activityId, name])
+  @@map("signup_group")
+}
+
+model Registration {
+  id          BigInt             @id @default(autoincrement())
+  groupId     BigInt             @map("group_id")
+  personSno   String             @map("person_sno") @db.VarChar(32)
+  personName  String             @map("person_name") @db.VarChar(64)
+  phone       String?            @db.VarChar(20)
+  remark      String?            @db.VarChar(255)
+  extra       Json?
+  status      RegistrationStatus @default(confirmed)
+  waitSeq     Int?               @map("wait_seq")
+  checkedInAt DateTime?          @map("checked_in_at") @db.Timestamptz(3)
+  reviewedBy  String?            @map("reviewed_by") @db.VarChar(32)
+  reviewedAt  DateTime?          @map("reviewed_at") @db.Timestamptz(3)
+  createdAt   DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  group SignupGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, personSno])
+  @@index([groupId, status, waitSeq])
+  @@map("signup_registration")
+}
+
+/// 登录设备轨迹：用来发现「同一台设备短时间连续切换账号」。
+/// 不复用 checkin_device —— 那张表是签到风控的口径（按活动/按人），
+/// 登录需要的是「设备 → 账号」的时间序列，独立存更好查也更好清。
+/// 设备档案：前端能采到的全部信号，原样存 jsonb。
+/// 现在很多字段用不上，但指纹算法以后要加维度、误判要复盘、
+/// 要查「某个 deviceKey 到底是不是同一台手机」时，只有原始数据能回答。
+model DeviceProfile {
+  deviceId    String   @id @map("device_id") @db.VarChar(64)
+  deviceKey   String   @map("device_key") @db.VarChar(64)
+  personSno   String?  @map("person_sno") @db.VarChar(32)
+  profile     Json
+  firstSeen   DateTime @default(now()) @map("first_seen") @db.Timestamptz(3)
+  lastSeen    DateTime @default(now()) @map("last_seen") @db.Timestamptz(3)
+  reportCount Int      @default(1) @map("report_count")
+
+  @@index([deviceKey])
+  @@index([personSno])
+  @@map("platform_device_profile")
+}
+
+model LoginDevice {
+  id         BigInt   @id @default(autoincrement())
+  /// 浏览器级指纹：salt + UA + canvas，同浏览器稳定，换浏览器就变
+  deviceId   String   @map("device_id") @db.VarChar(64)
+  /// 设备级指纹：只看硬件与系统，同一台手机换浏览器不变
+  deviceKey  String   @map("device_key") @db.VarChar(64)
+  personSno  String   @map("person_sno") @db.VarChar(32)
+  ip         String?  @db.VarChar(64)
+  ua         String?  @db.VarChar(255)
+  loggedAt   DateTime @default(now()) @map("logged_at") @db.Timestamptz(3)
+  /**
+   * 客户端种类：web | app
+   * 为什么必须区分（2026-12-07 发现）：`guardDeviceSwitching` 靠
+   * 「这个 deviceKey 历史上只对应过 1 个 deviceId」来判定"同机换浏览器"。
+   * 手机 App 与同机浏览器算出的 deviceKey 相同但 deviceId 不同 ——
+   * App 登录一次就把 owners 撑到 ≥2，于是那条检测对该机**永久失效**。
+   * 加上这一列，两条规则各自只在自己同类里比对。
+   */
+  clientKind String   @default("web") @map("client_kind") @db.VarChar(8)
+
+  @@index([deviceId, loggedAt])
+  @@index([deviceKey, loggedAt])
+  @@index([personSno, loggedAt])
+  @@index([clientKind, deviceKey, loggedAt])
+  @@map("platform_login_device")
+}
+
+// ===========================================================================
+// score · 积分与请假
+// ===========================================================================
+
+model ScoreMeta {
+  id                BigInt    @id @default(autoincrement())
+  activityId        BigInt    @unique @map("activity_id")
+  classCode         String    @map("class_code") @db.VarChar(32)
+  category          String    @default("course") @db.VarChar(16)
+  eventPoints       Int       @default(0) @map("event_points")
+  scoreEnabled      Boolean   @default(true) @map("score_enabled")
+  countAbsent       Boolean   @default(true) @map("count_absent")
+  countLate         Boolean   @default(true) @map("count_late")
+  countEarly        Boolean   @default(true) @map("count_early")
+  settledAt         DateTime? @map("settled_at") @db.Timestamptz(3)
+  settleVersion     Int       @default(0) @map("settle_version")
+  /**
+   * 结算时对「活动配置 + 签到结果」取的指纹；任一变化即需重算
+   */
+  settleFingerprint String    @default("") @map("settle_fingerprint") @db.VarChar(64)
+  deletedAt         DateTime? @map("deleted_at") @db.Timestamptz(3)
+  deletedReason     String?   @map("deleted_reason") @db.VarChar(200)
+  updatedBy         String    @default("") @map("updated_by") @db.VarChar(32)
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  activity Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+
+  @@map("score_meta")
+}
+
+model ScoreEntry {
+  id         BigInt   @id @default(autoincrement())
+  personSno  String   @map("person_sno") @db.VarChar(32)
+  classCode  String   @map("class_code") @db.VarChar(32)
+  delta      Int
+  category   String   @db.VarChar(24)
+  reason     String   @db.VarChar(255)
+  activityId BigInt?  @map("activity_id")
+  /**
+   * 幂等键：同一事件重复结算不会产生第二条分录
+   */
+  dedupeKey  String?  @unique @map("dedupe_key") @db.VarChar(128)
+  /**
+   * 作废标记：指向自己的 id 表示本行被作废；指向别行表示被豁免/替代
+   */
+  voidedBy   BigInt?  @map("voided_by")
+  createdBy  String   @map("created_by") @db.VarChar(32)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([personSno, createdAt])
+  @@index([classCode, category])
+  @@index([activityId])
+  /// 名称沿用 20261209160000_integrity_constraints 已建的索引，避免 db push 再建一份重复索引
+  @@index([classCode, personSno, voidedBy], map: "score_entry_class_code_person_sno_voided_idx")
+  @@map("score_entry")
+}
+
+enum LeaveStatus {
+  pending
+  officer_approved
+  approved
+  rejected
+  cancelled
+}
+
+model LeaveRequest {
+  id          BigInt      @id @default(autoincrement())
+  personSno   String      @map("person_sno") @db.VarChar(32)
+  personName  String      @map("person_name") @db.VarChar(64)
+  classCode   String      @map("class_code") @db.VarChar(32)
+  /**
+   * 请假针对的签到活动。2026-12-06 起请假改为「勾选具体活动」——
+   * 时段请假日历上很难对上，学生只想说「周五的高数我不来」。
+   * 为空的是历史数据，仍按 start_at/end_at 时间段匹配。
+   */
+  activityId  BigInt?     @map("activity_id")
+  startAt     DateTime    @map("start_at") @db.Timestamptz(3)
+  endAt       DateTime    @map("end_at") @db.Timestamptz(3)
+  reason      String      @db.VarChar(500)
+  status      LeaveStatus @default(pending)
+  officerBy   String?     @map("officer_by") @db.VarChar(32)
+  officerAt   DateTime?   @map("officer_at") @db.Timestamptz(3)
+  officerNote String?     @map("officer_note") @db.VarChar(255)
+  leaderBy    String?     @map("leader_by") @db.VarChar(32)
+  leaderAt    DateTime?   @map("leader_at") @db.Timestamptz(3)
+  leaderNote  String?     @map("leader_note") @db.VarChar(255)
+  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([classCode, status])
+  @@index([personSno])
+  @@map("score_leave")
+}
+
+// ===========================================================================
+// file · 文件
+// ===========================================================================
+
+model FileObject {
+  id          BigInt    @id @default(autoincrement())
+  classCode   String    @map("class_code") @db.VarChar(32)
+  space       String    @db.VarChar(16) // admin | public | personal
+  path        String    @db.VarChar(512)
+  name        String    @db.VarChar(255)
+  isDir       Boolean   @default(false) @map("is_dir")
+  size        BigInt    @default(0)
+  mime        String?   @db.VarChar(128)
+  sha256      String?   @db.VarChar(64)
+  ownerSno    String    @map("owner_sno") @db.VarChar(32)
+  currentVer  Int       @default(0) @map("current_version")
+  /**
+   * local = 仅本机；both = 本机 + 云盘双备（文档类）；wopan = 仅云盘（大文件，下载走 302 直链）
+   */
+  storageKind String    @default("local") @map("storage_kind") @db.VarChar(16)
+  /**
+   * 在联通云盘上的路径，仅 storageKind='wopan' 时有值
+   */
+  wopanPath   String?   @map("wopan_path") @db.VarChar(512)
+  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  versions FileVersion[]
+  lock     FileLock?
+
+  @@unique([classCode, space, path])
+  @@index([classCode, space, deletedAt])
+  @@map("file_object")
+}
+
+/// 文件夹级访问策略（班长及以上可设）。
+/// 从当前路径往上找最近的一条生效；都没有就用 space 的默认规则。
+model FileAcl {
+  id        BigInt   @id @default(autoincrement())
+  classCode String   @map("class_code") @db.VarChar(32)
+  space     String   @db.VarChar(16)
+  /// 相对路径，'' 表示空间根
+  path      String   @db.VarChar(512)
+  /// open | readonly | files-only | officer-only
+  mode      String   @db.VarChar(16)
+  updatedBy String   @map("updated_by") @db.VarChar(32)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([classCode, space, path])
+  @@map("file_acl")
+}
+
+model FileVersion {
+  id        BigInt   @id @default(autoincrement())
+  fileId    BigInt   @map("file_id")
+  version   Int
+  size      BigInt
+  sha256    String   @db.VarChar(64)
+  objectKey String   @map("object_key") @db.VarChar(512)
+  /** 旧内容只存在于云盘（本地不可复制）时的原 wopanPath 引用，供后续补偿/恢复 */
+  wopanPath String?  @map("wopan_path") @db.VarChar(512)
+  createdBy String   @map("created_by") @db.VarChar(32)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  file FileObject @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@unique([fileId, version])
+  @@map("file_version")
+}
+
+model FileLock {
+  id        BigInt   @id @default(autoincrement())
+  fileId    BigInt   @unique @map("file_id")
+  holderSno String   @map("holder_sno") @db.VarChar(32)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  file FileObject @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@map("file_lock")
+}
+
+model UploadSession {
+  id        BigInt   @id @default(autoincrement())
+  uploadId  String   @unique @map("upload_id") @db.VarChar(64)
+  classCode String   @map("class_code") @db.VarChar(32)
+  space     String   @db.VarChar(16)
+  path      String   @db.VarChar(512)
+  totalSize BigInt   @map("total_size")
+  chunkSize Int      @map("chunk_size")
+  chunks    Json
+  createdBy String   @map("created_by") @db.VarChar(32)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([expiresAt])
+  @@map("file_upload_session")
+}
+
+// ============================================================================
+// 通知域（notice_*）
+// ============================================================================
+
+model Notice {
+  id          BigInt    @id @default(autoincrement())
+  classCode   String    @map("class_code") @db.VarChar(32)
+  title       String    @db.VarChar(200)
+  content     String
+  category    String    @default("general") @db.VarChar(20)
+  status      String    @default("published") @db.VarChar(16)
+  pinned      Boolean   @default(false)
+  attachments Json?
+  publishedAt DateTime? @map("published_at") @db.Timestamptz(3)
+  expiresAt   DateTime? @map("expires_at") @db.Timestamptz(3)
+  authorSno   String    @map("author_sno") @db.VarChar(32)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz(3)
+
+  reads NoticeRead[]
+
+  @@index([classCode, status, pinned, publishedAt])
+  /// `GET /notices/pending?since=` 的增量查询走这条：classCode IN (...) AND id > since
+  @@index([classCode, id])
+  @@map("notice_notice")
+}
+
+model NoticeRead {
+  id        BigInt   @id @default(autoincrement())
+  noticeId  BigInt   @map("notice_id")
+  personSno String   @map("person_sno") @db.VarChar(32)
+  readAt    DateTime @default(now()) @map("read_at") @db.Timestamptz(3)
+
+  notice Notice @relation(fields: [noticeId], references: [id], onDelete: Cascade)
+
+  @@unique([noticeId, personSno])
+  @@index([personSno])
+  @@map("notice_read")
+}
+
+// ============================================================================
+// 待办域（todo_*）
+// ============================================================================
+
+model Todo {
+  id           BigInt    @id @default(autoincrement())
+  classCode    String    @map("class_code") @db.VarChar(32)
+  title        String    @db.VarChar(200)
+  description  String?
+  kind         String    @default("personal") @db.VarChar(16)
+  assigneeSno  String?   @map("assignee_sno") @db.VarChar(32)
+  dueAt        DateTime? @map("due_at") @db.Timestamptz(3)
+  priority     Int       @default(2)
+  status       String    @default("open") @db.VarChar(16)
+  doneAt       DateTime? @map("done_at") @db.Timestamptz(3)
+  doneBySno    String?   @map("done_by_sno") @db.VarChar(32)
+  createdBySno String    @map("created_by_sno") @db.VarChar(32)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([classCode, status, dueAt])
+  @@index([assigneeSno, status])
+  @@map("todo_task")
+}
+
+// ============================================================================
+// 课表域（timetable_*）
+// ============================================================================
+
+model PeriodTime {
+  id        BigInt @id @default(autoincrement())
+  classCode String @map("class_code") @db.VarChar(32)
+  period    Int
+  startTime String @map("start_time") @db.VarChar(8)
+  endTime   String @map("end_time") @db.VarChar(8)
+
+  @@unique([classCode, period])
+  @@map("timetable_period")
+}
+
+model CourseSlot {
+  id          BigInt   @id @default(autoincrement())
+  classCode   String   @map("class_code") @db.VarChar(32)
+  name        String   @db.VarChar(100)
+  teacher     String?  @db.VarChar(64)
+  location    String?  @db.VarChar(100)
+  /// 教学楼签到点：新建签到活动时可一键带出，学生必须在这个圆内才能定位签到
+  fenceLat    Float?   @map("fence_lat")
+  fenceLng    Float?   @map("fence_lng")
+  /// 围栏半径（米）；为空时前端用默认值
+  fenceRadius Int?     @map("fence_radius")
+  weekday     Int
+  startPeriod Int      @map("start_period")
+  endPeriod   Int      @map("end_period")
+  weekParity  String   @default("all") @map("week_parity") @db.VarChar(8)
+  weekStart   Int      @default(1) @map("week_start")
+  weekEnd     Int      @default(20) @map("week_end")
+  color       String?  @db.VarChar(20)
+  note        String?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  changes ScheduleChange[]
+
+  @@index([classCode, weekday, startPeriod])
+  @@map("timetable_slot")
+}
+
+model ScheduleChange {
+  id        BigInt   @id @default(autoincrement())
+  classCode String   @map("class_code") @db.VarChar(32)
+  slotId    BigInt?  @map("slot_id")
+  date      DateTime @db.Date
+  kind      String   @db.VarChar(16)
+  payload   Json?
+  createdBy String   @map("created_by") @db.VarChar(32)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  slot CourseSlot? @relation(fields: [slotId], references: [id], onDelete: Cascade)
+
+  @@index([classCode, date])
+  @@map("timetable_change")
+}
+
+// ============================================================================
+// App 客户端支撑（docs/mobile/03-platform.md §10）
+//
+// 三张表对应三件必须服务端记账的事：
+//   1. 设备注册：谁知道这台手机是谁的、上次看到第几条通知
+//   2. 版本清单：谁能更新到什么版本（灰度/撤销）
+//   3. 崩溃日志：App 出问题怎么回传（最小方案，不做 APM）
+// ============================================================================
+
+/**
+ * App 设备注册表。
+ * 与 `LoginDevice` 的分工：
+ * · `LoginDevice` 是**风控**用的登录流水（谁在这台机器上登过），只增不改
+ * · `AppDevice` 是**设备档案**（这台机器归谁、游标到哪），按 deviceId upsert
+ * 为什么要单独一张而不是复用 `LoginDevice`：
+ * 风控表要保留历史（一辆车换三个人开都要记），设备档案只要最新状态
+ * （现在归谁）。混在一张表里会让"查这台设备的当前状态"变成窗口函数。
+ */
+model AppDevice {
+  id             BigInt   @id @default(autoincrement())
+  /// 客户端自报的设备 id（Android：Settings.Secure.ANDROID_ID；Web：lib/device.ts 的 deviceId）
+  deviceId       String   @map("device_id") @db.VarChar(64)
+  /// android | ios | web
+  platform       String   @db.VarChar(16)
+  /// 当前归属（换人登录要更新）
+  personSno      String   @map("person_sno") @db.VarChar(32)
+  /// 通知增量游标：上次下发到的最大 notice id
+  lastNoticeId   BigInt   @default(0) @map("last_notice_id")
+  /// 客户端上报的 App 版本号（用于灰度与最低版本判定）
+  appVersionCode Int      @default(0) @map("app_version_code")
+  /// Web Push 订阅（iOS 主屏 PWA 用；Android 壳走前台服务不依赖它）
+  pushEndpoint   String?  @map("push_endpoint") @db.Text
+  pushP256dh     String?  @map("push_p256dh") @db.VarChar(255)
+  pushAuth       String?  @map("push_auth") @db.VarChar(255)
+  /**
+   * 原生推送令牌（FCM / Push Kit / APNs 的 device token）。
+   *
+   * Web 与原生共用同一张设备表，但通道完全不同：
+   *   · Web：endpoint + p256dh + auth（三件套，加密由浏览器负责）
+   *   · 原生：一个 token，加密由厂商负责
+   * 所以分两组字段，而不是硬塞进一组。
+   */
+  pushToken      String?  @map("push_token") @db.VarChar(512)
+  /// 推送连续失败次数：>=3 就自动清空订阅，避免给死 token 反复投递
+  pushFailCount  Int      @default(0) @map("push_fail_count")
+  /// 订阅建立时间；`lastSeenAt` 由心跳更新，两者合起来判断是否过期
+  pushBoundAt    DateTime? @map("push_bound_at") @db.Timestamptz(3)
+  lastSeenAt     DateTime @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([deviceId])
+  @@index([personSno])
+  @@map("platform_app_device")
+}
+
+/**
+ * 版本清单。
+ * 为什么落库而不是读一个 json 文件：
+ * 灰度百分比、撤销（`revokedAt`）、强制更新这些都要能随时改，
+ * 而改数据库不用重新部署。读文件的话每次发版都得多写一次文件。
+ * `apkUrl` 存相对路径（`/download/app/xxx.apk`），不存绝对 URL ——
+ * 换域名时不用改数据。
+ */
+model AppRelease {
+  id                      BigInt    @id @default(autoincrement())
+  platform                String    @default("android") @db.VarChar(16)
+  versionCode             Int       @map("version_code")
+  versionName             String    @map("version_name") @db.VarChar(32)
+  /// 相对路径，由 nginx 直出（不经过 API，不占 Node 带宽）
+  apkUrl                  String    @map("apk_url") @db.VarChar(255)
+  sizeBytes               BigInt    @map("size_bytes")
+  sha256                  String    @db.VarChar(64)
+  /// APK 签名证书指纹（SHA-256）。客户端必须比对，防替换包
+  certSha256              String    @map("cert_sha256") @db.VarChar(128)
+  changelog               String?
+  /// 强制更新：客户端不允许跳过
+  force                   Boolean   @default(false)
+  /// 低于此 versionCode 的客户端被服务端 426 拦截
+  minSupportedVersionCode Int       @default(0) @map("min_supported_version_code")
+  /// 灰度百分比 0-100，按 crc32(deviceId)%100 分桶
+  rolloutPercent          Int       @default(100) @map("rollout_percent")
+  /// 撤销时间：发了坏包时置位，客户端看到就该忽略这条
+  revokedAt               DateTime? @map("revoked_at") @db.Timestamptz(3)
+  publishedAt             DateTime  @default(now()) @map("published_at") @db.Timestamptz(3)
+  createdAt               DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([platform, versionCode])
+  @@index([platform, publishedAt])
+  @@map("platform_app_release")
+}
+
+/**
+ * App 日志（崩溃 / JS 错误 / 网络失败）。
+ * 刻意做得极小：只存必要字段，14 天保留，`@Cron` 清理。
+ * 不做 APM、不做实时流、不做埋点 SDK —— 31 人的班用不上，
+ * 每多做一层就是多一份要维护的东西。
+ */
+model AppLog {
+  id             BigInt   @id @default(autoincrement())
+  /// crash | js_error | network | white_screen | bridge_bad_json | host_detect_failed
+  kind           String   @db.VarChar(32)
+  personSno      String?  @map("person_sno") @db.VarChar(32)
+  deviceId       String?  @map("device_id") @db.VarChar(64)
+  appVersionCode Int      @default(0) @map("app_version_code")
+  /// 宿主种类（android_shell / ios_pwa / desktop …），排障第一眼要看的就是它
+  hostKind       String?  @map("host_kind") @db.VarChar(24)
+  message        String   @db.VarChar(500)
+  /// 附加信息（堆栈、URL、桥方法名等），JSON 原样存
+  detail         Json?
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([kind, createdAt])
+  @@index([createdAt])
+  @@map("platform_app_log")
+}
+
+/**
+ * 到场证据（presence）。
+ * ## 为什么单独一张表而不写进 CheckinRecord
+ * `CheckinRecord` 是**结论**（签到成功/迟到/缺勤），一行一个人一次。
+ * 这里是**过程证据**（他在窗口内看到了哪些 WiFi / BLE / 在什么位置）。
+ * 两者生命周期完全不同：结论要永久保留（算分、导出），
+ * 证据只用于"当场判定 + 事后申诉复核"，window 结束 7 天后就该清。
+ * ## 为什么是聚合行而不是原始样本
+ * 一次签到窗口 30 分钟 × 30 秒一采样 × 每次 20 个 AP = 1800 条原始记录/人。
+ * 31 人一节课就是 5.5 万行，一个月几千节课 → 表直接失控。
+ * 所以**在手机上聚合**，只传一行摘要：见到几次教室 AP、最远多近、
+ * 首次/末次时间。原始样本不进库。
+ * 代价：事后无法复盘"当时具体看到哪几个 AP"。
+ * 作为交换，这张表一个月只涨几千行，能留半年。
+ */
+/// 签到瞬间的环境指纹（静默采集，用于事后反推教室特征）
+///
+/// 为什么单独一张表而不是塞进 CheckinPresence：
+///   · CheckinPresence 是"窗口内连续采样"的聚合（命中次数、置信度）
+///   · 这里是"打卡那一瞬间"的一次快照，语义与生命周期都不同
+///   · 将来做共识判定要按活动批量扫这张表，独立索引更直接
+///
+/// 隐私边界：`wifi` / `ble` 里存的是**按活动加盐后**的哈希，不是原始
+/// MAC 地址。跨活动不可关联，所以拼不出个人轨迹。
+model CheckinEnvSample {
+  id         BigInt @id @default(autoincrement())
+  activityId BigInt @map("activity_id")
+  personSno  String @map("person_sno") @db.VarChar(32)
+  /// in | out
+  windowKind String @default("in") @map("window_kind") @db.VarChar(8)
+
+  capturedAt DateTime @map("captured_at") @db.Timestamptz(3)
+  deviceId   String   @default("") @map("device_id") @db.VarChar(64)
+
+  /// [{b: "<加盐哈希>", r: -52}, ...] 按 RSSI 降序
+  wifi Json  @default("[]")
+  /// 同上，最多 8 条
+  ble  Json  @default("[]")
+  /// {lat, lng, acc} 或 null
+  gps  Json?
+
+  /// 采集端算法版本
+  v Int @default(1)
+
+  /// 事后共识判定结果：0-100，null = 还没算
+  consistency Int?
+  /// 判定时间，便于知道这批数据算过没有
+  judgedAt    DateTime? @map("judged_at") @db.Timestamptz(3)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  activity Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+
+  /// 同一个人同一场活动同一方向只留一条（重复打卡取最新）
+  @@unique([activityId, personSno, windowKind])
+  /// 共识判定按活动批量扫
+  @@index([activityId, windowKind])
+  @@index([personSno])
+  @@map("checkin_env_sample")
+}
+
+model CheckinPresence {
+  id         BigInt @id @default(autoincrement())
+  activityId BigInt @map("activity_id")
+  personSno  String @map("person_sno") @db.VarChar(32)
+  /// in | out —— 对应签到还是签退窗口
+  windowKind String @default("in") @map("window_kind") @db.VarChar(8)
+
+  /// 聚合区间
+  firstSeenAt DateTime @map("first_seen_at") @db.Timestamptz(3)
+  lastSeenAt  DateTime @map("last_seen_at") @db.Timestamptz(3)
+  sampleCount Int      @default(0) @map("sample_count")
+
+  /// 教室 WiFi 指纹命中次数 / 采样中出现的总 AP 数
+  wifiHits    Int   @default(0) @map("wifi_hits")
+  wifiTotal   Int   @default(0) @map("wifi_total")
+  /// 命中的教室 BSSID（少量，便于排障）
+  wifiMatched Json? @map("wifi_matched")
+
+  /// 教室 BLE 信标命中次数与最强 RSSI
+  bleHits     Int  @default(0) @map("ble_hits")
+  bleBestRssi Int? @map("ble_best_rssi")
+
+  /// GPS：最近距离（米）与采样数；室内不准，只用来判"明显不在"
+  bestDistM Int? @map("best_dist_m")
+  gpsCount  Int  @default(0) @map("gps_count")
+
+  /// 0-100，见 presence.service.ts 的算法
+  confidence Int   @default(0)
+  /// 判定依据（哪几路信号出的力），排障与申诉时给人看
+  signals    Json?
+
+  deviceId  String?  @map("device_id") @db.VarChar(64)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  activity Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+
+  @@unique([activityId, personSno, windowKind])
+  @@index([activityId, windowKind, confidence])
+  @@map("checkin_presence")
+}
+
+// ===========================================================================
+// file · 跨实例路径租约锁（见 apps/api/src/modules/file/file-lock.ts）
+// ===========================================================================
+
+model FilePathLock {
+  lockKey   String   @id @map("lock_key")
+  owner     String
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([expiresAt])
+  @@map("file_path_lock")
+}

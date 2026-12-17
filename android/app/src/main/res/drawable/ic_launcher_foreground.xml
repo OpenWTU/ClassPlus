@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  图标前景：学士帽（帽板 + 帽体 + 帽穗），与网页 favicon.svg 同一套路径。
+
+  坐标换算（网页 64×64 viewBox → 自适应图标 108×108）：
+    · 网页里图形的包围盒是 x 13..51、y 15..44，中心 (32, 29.5)
+    · 缩放 1.5 倍后中心对齐到画布中心 (54, 54)
+    · 换算公式 f(x) = 54 + (x − 32) × 1.5，g(y) = 54 + (y − 29.5) × 1.5
+
+  为什么是 1.5 倍：缩放后图形宽 57dp，落在自适应图标的安全区
+  （18..90，共 72dp）之内且留有余量 —— 启动器把图标裁成圆形时
+  帽子的左右两个尖角不会被切掉。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 帽板：菱形，对应网页 M32 15 L51 24 L32 33 L13 24 Z -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,32.25 L82.5,45.75 L54,59.25 L25.5,45.75 Z" />
+
+    <!-- 帽体：倒梯形，对应网页 M22.5 27.5 L41.5 27.5 L44.5 44 L19.5 44 Z -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M39.75,51 L68.25,51 L72.75,75.75 L35.25,75.75 Z" />
+
+    <!-- 帽穗：垂线 + 穗头，对应网页 M46 24 L46 34 与 ellipse(46,36.5,2.6,3.4) -->
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:pathData="M75,45.75 L75,60.75" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M71.1,64.5 a3.9,5.1 0 1,0 7.8,0 a3.9,5.1 0 1,0 -7.8,0 Z" />
+</vector>

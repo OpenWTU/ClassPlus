@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ClassPlus</string>
+
+    <!-- 加载与错误 -->
+    <string name="load_failed_title">页面没加载出来</string>
+    <string name="load_failed">网络异常或服务刚更新过（%1$s）。点下面重试一般就好。</string>
+    <string name="retry">重试</string>
+    <string name="renderer_gone">页面渲染出错，正在重新加载</string>
+
+    <!-- 返回键 -->
+    <string name="back_again_to_exit">再按一次退出</string>
+
+    <!-- 下载 -->
+    <string name="downloading">ClassPlus 下载</string>
+    <string name="download_started">开始下载 %1$s</string>
+    <string name="download_failed">下载失败，请稍后重试</string>
+
+    <!-- 外链 -->
+    <string name="no_app_for_link">没有可以打开该链接的应用（%1$s）</string>
+
+    <!-- 文件选择 -->
+    <string name="pick_file">选择文件</string>
+
+    <!-- 无障碍（默认关闭，用户手动开） -->
+    <string name="accessibility_description">用于记录后台是否被系统清理，帮助你排查"为什么没收到签到提醒"。不会读取屏幕内容，也不会自动点击任何按钮。</string>
+    <!-- 桌面小组件（4×2） -->
+    <string name="widget_description">显示当前课程与签到状态，可直接跳到签到页</string>
+    <string name="widget_title_placeholder">今天没有课</string>
+    <string name="widget_time_placeholder">--:--</string>
+    <string name="widget_detail_placeholder">点下方按钮查看课表</string>
+    <string name="widget_status_placeholder">暂无签到安排</string>
+    <string name="widget_action_placeholder">查看</string>
+    <string name="widget_button_timetable">课表</string>
+    <string name="widget_link_timetable">课表 ›</string>
+    <string name="widget_action_checkin">去签到</string>
+    <string name="widget_action_checkout">去签退</string>
+    <string name="widget_action_view">查看</string>
+    <string name="widget_label_large">签到卡 · 大</string>
+    <string name="widget_label_small">签到卡 · 小</string>
+    <string name="widget_small_description">只看当前要不要签到／签退</string>
+    <!--
+      2×2 的占位文案（只在「没有任何快照」时出现，正常渲染由代码填真实值）。
+      按钮文案固定两个汉字：20sp 下多一个字就少 22dp 宽度。
+    -->
+    <string name="widget_small_context_placeholder">—</string>
+    <string name="widget_small_verdict_placeholder">点开看看</string>
+    <string name="widget_small_note_placeholder">还没有数据</string>
+    <string name="widget_small_action_placeholder">查看</string>
+    <string name="widget_small_preview_context">还剩 12 分 · 高等数学Ⅰ</string>
+    <string name="widget_small_preview_action">签到</string>
+    <string name="widget_large_description">今日课程与签到安排</string>
+    <string name="widget_day_empty">今天没有课程安排</string>
+    <string name="widget_day_tail_empty">今天没有签到安排</string>
+</resources>

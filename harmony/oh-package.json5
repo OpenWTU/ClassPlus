@@ -1,0 +1,8 @@
+{
+  "modelVersion": "5.0.0",
+  "name": "classplus-harmony",
+  "version": "1.0.0",
+  "description": "ClassPlus HarmonyOS NEXT 壳（ArkWeb + 原生桥）",
+  "dependencies": {},
+  "devDependencies": {}
+}

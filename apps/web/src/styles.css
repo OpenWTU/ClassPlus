@@ -1,0 +1,325 @@
+@import 'tailwindcss';
+
+/* ==========================================================================
+   ClassPlus 设计系统 · 学院蓝 / 清爽专业
+   暗色模式：<html class="dark">（见 src/lib/theme.tsx，index.html 有预热脚本）
+   ========================================================================== */
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ---------- 语义 token（浅色） ---------- */
+:root {
+  /* ======================================================================
+     安全区 / 键盘
+
+     为什么不直接在 CSS 里写 env()：
+       · 浏览器里 env() 是真实值 —— 没问题
+       · **Android WebView 非 edge-to-edge 模式下 env() 恒为 0** ——
+         底栏会被手势导航条压住，而且只在真机上才暴露
+
+     所以统一走自定义属性：能力层（lib/capability/caps/layout.ts）
+     在启动时把真实值写进来 —— 壳内取桥，浏览器取 env() 探针，
+     壳内拿不到桥时给 24px 保守兜底（绝不写 0）。
+
+     这里的 env() 只是**首帧**的占位值（能力层写入前），
+     对浏览器够用；壳内的 24px 兜底由 JS 补。
+     ====================================================================== */
+  --cp-safe-top: env(safe-area-inset-top, 0px);
+  --cp-safe-right: env(safe-area-inset-right, 0px);
+  --cp-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --cp-safe-left: env(safe-area-inset-left, 0px);
+  /* 键盘高度：能力层监听 visualViewport 写入，供 sticky 底栏用 */
+  --cp-keyboard: 0px;
+
+  --cp-brand: hsl(221 83% 45%); /* #1D4ED8 学院蓝 */
+  --cp-brand-hover: hsl(221 83% 39%);
+  --cp-brand-active: hsl(221 83% 34%);
+  --cp-brand-fg: hsl(0 0% 100%);
+  --cp-brand-soft: hsl(221 92% 96%);
+  --cp-brand-ring: hsl(221 83% 45% / 0.35);
+
+  --cp-accent: hsl(199 89% 48%); /* #0EA5E9 强调色 */
+  --cp-accent-soft: hsl(199 94% 95%);
+
+  --cp-bg: hsl(210 40% 98%);
+  --cp-surface: hsl(0 0% 100%);
+  --cp-surface-2: hsl(210 40% 96.5%);
+  --cp-surface-hover: hsl(210 40% 95%);
+
+  --cp-fg: hsl(222 47% 11%);
+  --cp-fg-muted: hsl(215 18% 42%);
+  --cp-fg-subtle: hsl(215 16% 58%);
+
+  --cp-border: hsl(214 32% 91%);
+  --cp-border-strong: hsl(214 25% 82%);
+
+  --cp-success: hsl(160 84% 33%);
+  --cp-success-soft: hsl(152 76% 94%);
+  --cp-warning: hsl(32 95% 44%);
+  --cp-warning-soft: hsl(38 96% 94%);
+  --cp-danger: hsl(0 72% 48%);
+  --cp-danger-soft: hsl(0 86% 96%);
+
+  --cp-shadow-card: 0 1px 2px hsl(221 40% 20% / 0.05), 0 4px 14px -8px hsl(221 40% 20% / 0.12);
+  --cp-shadow-pop: 0 24px 60px -24px hsl(221 45% 18% / 0.35);
+  --cp-scrim: hsl(222 47% 11% / 0.45);
+
+  --cp-sidebar-w: 15rem; /* 240px */
+  --cp-sidebar-w-collapsed: 4.5rem; /* 72px */
+  --cp-topbar-h: 3.5rem; /* 56px */
+  --cp-bottombar-h: 3.75rem; /* 60px */
+  /* 新版本横幅高度：UpdatePrompt 显示时写到 <html>，AppShell 据此让位。
+     默认 0，横幅没出现时外壳行为和以前完全一致。 */
+  --cp-banner-h: 0px;
+}
+
+/* ---------- 语义 token（暗色） ---------- */
+.dark {
+  --cp-brand: hsl(217 91% 62%);
+  --cp-brand-hover: hsl(217 91% 68%);
+  --cp-brand-active: hsl(217 91% 56%);
+  --cp-brand-fg: hsl(222 47% 8%);
+  --cp-brand-soft: hsl(217 60% 18%);
+  --cp-brand-ring: hsl(217 91% 62% / 0.45);
+
+  --cp-accent: hsl(199 89% 58%);
+  --cp-accent-soft: hsl(199 60% 18%);
+
+  --cp-bg: hsl(222 47% 7%);
+  --cp-surface: hsl(222 40% 10.5%);
+  --cp-surface-2: hsl(222 34% 14%);
+  --cp-surface-hover: hsl(222 34% 17%);
+
+  --cp-fg: hsl(210 40% 96%);
+  --cp-fg-muted: hsl(215 20% 68%);
+  --cp-fg-subtle: hsl(215 16% 52%);
+
+  --cp-border: hsl(217 30% 19%);
+  --cp-border-strong: hsl(217 25% 28%);
+
+  --cp-success: hsl(158 74% 52%);
+  --cp-success-soft: hsl(160 45% 15%);
+  --cp-warning: hsl(38 96% 62%);
+  --cp-warning-soft: hsl(32 50% 16%);
+  --cp-danger: hsl(0 84% 68%);
+  --cp-danger-soft: hsl(0 45% 18%);
+
+  --cp-shadow-card: 0 1px 2px hsl(0 0% 0% / 0.4), 0 4px 14px -8px hsl(0 0% 0% / 0.6);
+  --cp-shadow-pop: 0 24px 60px -24px hsl(0 0% 0% / 0.75);
+  --cp-scrim: hsl(0 0% 0% / 0.6);
+}
+
+/* ---------- 把 token 映射成 Tailwind 主题变量 ---------- */
+@theme inline {
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei',
+    'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+
+  --color-brand: var(--cp-brand);
+  --color-brand-hover: var(--cp-brand-hover);
+  --color-brand-active: var(--cp-brand-active);
+  --color-brand-fg: var(--cp-brand-fg);
+  --color-brand-soft: var(--cp-brand-soft);
+
+  --color-accent: var(--cp-accent);
+  --color-accent-soft: var(--cp-accent-soft);
+
+  --color-bg: var(--cp-bg);
+  --color-surface: var(--cp-surface);
+  --color-surface-2: var(--cp-surface-2);
+  --color-surface-hover: var(--cp-surface-hover);
+
+  --color-fg: var(--cp-fg);
+  --color-fg-muted: var(--cp-fg-muted);
+  --color-fg-subtle: var(--cp-fg-subtle);
+
+  --color-border: var(--cp-border);
+  --color-border-strong: var(--cp-border-strong);
+
+  --color-success: var(--cp-success);
+  --color-success-soft: var(--cp-success-soft);
+  --color-warning: var(--cp-warning);
+  --color-warning-soft: var(--cp-warning-soft);
+  --color-danger: var(--cp-danger);
+  --color-danger-soft: var(--cp-danger-soft);
+
+  --radius-card: 12px;
+  --shadow-card: var(--cp-shadow-card);
+  --shadow-pop: var(--cp-shadow-pop);
+}
+
+/* ---------- 基础层 ---------- */
+@layer base {
+  *,
+  *::before,
+  *::after {
+    border-color: var(--cp-border);
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: var(--cp-bg);
+    color: var(--cp-fg);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* 标题层级最多 3 级 */
+  h1 {
+    font-size: 1.375rem;
+    line-height: 1.35;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+  h2 {
+    font-size: 1.125rem;
+    line-height: 1.4;
+    font-weight: 600;
+  }
+  h3 {
+    font-size: 0.9375rem;
+    line-height: 1.45;
+    font-weight: 600;
+  }
+  p {
+    margin: 0;
+  }
+
+  table {
+    font-size: 13px;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--cp-brand);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background-color: var(--cp-brand);
+    color: var(--cp-brand-fg);
+  }
+
+  /* 细滚动条 */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--cp-border-strong) transparent;
+  }
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  *::-webkit-scrollbar-thumb {
+    background-color: var(--cp-border-strong);
+    border-radius: 999px;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.001ms !important;
+      transition-duration: 0.001ms !important;
+    }
+  }
+}
+
+/* ---------- 动效 ---------- */
+@keyframes cp-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes cp-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes cp-slide-in-right {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes cp-slide-in-left {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes cp-slide-in-bottom {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+@keyframes cp-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes cp-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@utility animate-fade-in {
+  animation: cp-fade-in 160ms ease-out both;
+}
+@utility animate-pop-in {
+  animation: cp-pop-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@utility animate-slide-in-right {
+  animation: cp-slide-in-right 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@utility animate-slide-in-left {
+  animation: cp-slide-in-left 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@utility animate-slide-in-bottom {
+  animation: cp-slide-in-bottom 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@utility animate-toast-in {
+  animation: cp-toast-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@utility animate-cp-spin {
+  animation: cp-spin 700ms linear infinite;
+}

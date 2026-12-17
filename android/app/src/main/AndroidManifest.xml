@@ -1,0 +1,283 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- ============================================================ 网络 -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!-- ======================================================== 相机（扫码） -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <!--
+      camera 不设 required="false"：本 App 的核心是扫码签到，
+      没有相机就没法用。装到无相机的设备上应该直接不显示，
+      而不是装上了才发现扫不了。
+    -->
+    <uses-feature android:name="android.hardware.camera" android:required="true" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+
+    <!-- ============================================================ 定位 -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!--
+      ACCESS_BACKGROUND_LOCATION 是 Android 10+ 的单独一档，
+      系统只允许从"仅前台"升级，且必须跳到设置页由用户手动选。
+      没有它就只能在 App 开着时采集 —— 那正好也是我们想要的默认行为。
+    -->
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+
+    <!-- ================================================ WiFi 扫描（到场证据） -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <!--
+      ⚠️ 这里**故意不加** usesPermissionFlags="neverForLocation"。
+      那个标记的含义是"我保证不用它推断位置"，而我们恰恰就是要用
+      WiFi 指纹推断"你在不在教室"。加了标记却这么用，是不诚实的声明，
+      而且系统可能据此过滤掉 BSSID，功能直接坏掉。
+    -->
+    <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" />
+
+    <!-- ================================================ 蓝牙（教室信标） -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+
+    <!-- ============================================================ 通知 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!--
+      Live Updates（promoted ongoing notifications）需要这个权限。
+
+      它是**普通权限**，声明即可，不会弹窗、不需要运行时申请 ——
+      与 POST_NOTIFICATIONS 是两回事，两个都要有。
+
+      API 36 起才有意义（更准确地说：36.1 / QPR1 起系统才真正晋升）。
+      低版本系统直接忽略这个声明，无副作用。
+    -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+
+    <!-- ======================================================== 前台服务 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <!-- specialUse 兜底类型在 Android 14+ 必须同时声明；普通权限，不弹窗 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!--
+      ⚠️ **不要**加 FOREGROUND_SERVICE_DATA_SYNC，服务类型里也不要写 dataSync。
+      （2026-12-09 查官方文档后确认的两个硬约束）
+
+      1. Android 15 + targetSdk 35 起，dataSync 类型的服务
+         **每 24 小时只能跑 6 小时**，到点系统调 Service.onTimeout()，
+         几秒内不自 stopSelf 就抛内部异常。
+         而我们这个前台服务是 24 小时常驻的 —— 加了 dataSync 等于
+         装机 6 小时后必定被杀，通知和到场采集全断。
+      2. Android 15 起，**BOOT_COMPLETED 广播不允许启动** dataSync 类型
+         的前台服务（限制名单：dataSync / camera / mediaPlayback /
+         phoneCall / mediaProjection / microphone），
+         尝试会抛 ForegroundServiceStartNotAllowedException，
+         开机自启直接失效。
+
+      我们真正做的事是「定位 + 蓝牙扫描」，`location` 与 `connectedDevice`
+      就是准确的类型，且都不在限制名单里。网络轮询是这两件事的附带动作，
+      不需要单独申请 dataSync。
+    -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <!-- ============================================================ 保活 -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!--
+      精确闹钟：签到窗口开放前 1 分钟叫醒。
+      Android 12+ 需要用户在系统里允许；不允许时退化为 setAndAllowWhileIdle（不精确但照发）。
+    -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+    <!-- ============================================================ 日历 -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
+
+    <!-- ============================================================ 更新 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <!-- 仅声明 OEM 设置页所需的包可见性，替代原先无消费者的 QUERY_ALL_PACKAGES -->
+    <queries>
+        <package android:name="com.miui.securitycenter" />
+        <package android:name="com.huawei.systemmanager" />
+        <package android:name="com.coloros.safecenter" />
+        <package android:name="com.oppo.safe" />
+        <package android:name="com.vivo.permissionmanager" />
+        <package android:name="com.iqoo.secure" />
+        <package android:name="com.meizu.safe" />
+    </queries>
+
+    <application
+        android:name=".ClassPlusApp"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.ClassPlus"
+        android:usesCleartextTraffic="false"
+        tools:targetApi="34">
+
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|uiMode|smallestScreenSize"
+            android:exported="true"
+            android:enableOnBackInvokedCallback="true"
+            android:launchMode="singleTask"
+            android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!--
+              深链 ①：App Links（https）。autoVerify 让系统去校验证书指纹，
+              校验通过后**链接直接进 App，不弹"用哪个应用打开"的选择框**。
+              校验文件放在 https://classplus.example.com/.well-known/assetlinks.json。
+
+              为什么用 /app 前缀而不是根路径：
+              根路径已经被 PWA 占用（`start_url` 是 `/`）。如果也声明根路径，
+              用户在浏览器里点任何站内链接都可能被系统劫持进 App，
+              而"站内跳转留在浏览器"是更符合预期的行为。只有带 /app/ 的
+              链接才是"请打开 App"的明确意图。
+            -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="https"
+                    android:host="classplus.example.com"
+                    android:pathPrefix="/app" />
+            </intent-filter>
+
+            <!--
+              深链 ②：自定义 scheme。用途是「网页/短信/其他 App 直接唤起」。
+
+              为什么两个都要：
+                · https 的好处是没有 App 时自然落到网页（微信里也更容易点开）
+                · scheme 的好处是不经过域名校验，域名换了也能用，且不会被浏览器提示
+              两者共用同一套路径解析（见 MainActivity.targetUrl）。
+            -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="classplus"
+                    android:host="open" />
+            </intent-filter>
+        </activity>
+
+        <!--
+          签到窗口闹钟。**不导出**：只有本应用的 PendingIntent 能触发；
+          导出会让任何 App 都能伪造"该签到了"的提醒。
+        -->
+        <receiver
+            android:name=".CheckinAlarmReceiver"
+            android:exported="false" />
+
+        <service
+            android:name=".PresenceForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="location|connectedDevice|specialUse">
+            <!--
+              `specialUse` 是「定位权限没授予时」的兜底类型。
+
+              为什么需要它：前台服务必须有**至少一个**有效类型，
+              而 `location` 要求定位权限已授予、`connectedDevice` 要求蓝牙权限
+              已授予 —— 两个都没有时 `startForeground` 会抛异常。
+
+              但"通知轮询 + 长连接"这件事本身和定位/蓝牙无关，
+              不该因为没有定位权限就整个不跑（那正是"收不到通知"的成因之一）。
+
+              不用 `dataSync` 兜底：它每 24 小时只能跑 6 小时，
+              且被 BOOT_COMPLETED 禁止启动，是更糟的选择。
+
+              `specialUse` 既没有时长限制，也不在启动限制名单里。
+              Google Play 上架需要说明用途，我们是侧载私有应用，不受影响。
+            -->
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="class_notice_sync" />
+        </service>
+
+        <service
+            android:name=".KeepAliveAccessibilityService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+
+        <!--
+          桌面小组件。
+          `exported="true"` 是**必须**的：APPWIDGET_UPDATE 由系统桌面进程发出
+          （不是本应用），设成 false 会导致添加小组件后永远显示"加载中"。
+          这也是 Android 官方 appwidget 模板的默认写法。
+        -->
+        <receiver
+            android:name=".CheckinLargeGlanceReceiver"
+            android:exported="true"
+            android:label="@string/widget_label_large">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_checkin_glance_info" />
+        </receiver>
+
+        <!--
+          2×2 签到卡。
+          两款小组件用不同的 `android:label`，否则桌面选择器里会看到
+          两个一模一样的名字，用户分不清该加哪一个。
+        -->
+        <receiver
+            android:name=".CheckinSmallGlanceReceiver"
+            android:exported="true"
+            android:label="@string/widget_label_small">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_checkin_small_glance_info" />
+        </receiver>
+
+        <receiver
+            android:name=".BootReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 自更新：APK 走 content:// 交给系统安装器，不暴露文件路径 -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
+    </application>
+</manifest>

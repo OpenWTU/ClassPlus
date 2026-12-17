@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  目前没有自定义样式。
+
+  原来的 `WidgetProgressBar` 是给手写 RemoteViews 用的（要钉死
+  `progressDrawable` 才能在桌面进程里跨 ROM 一致）。迁到 Glance 后
+  进度条改用框架的 `LinearProgressIndicator`，颜色由 Material 3
+  语义角色给，这个 style 连同它的 drawable 一起删掉了。
+
+  保留空文件是因为将来若有 Glance 覆盖不到的样式，位置还在这里。
+-->
+<resources />

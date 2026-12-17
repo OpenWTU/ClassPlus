@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  暗色覆盖。
+
+  小组件不再需要 `values-night` 的覆盖：`WidgetTheme.kt` 用
+  `ColorProviders(light, dark)` 一次声明两套，系统按当前模式自动取。
+  这里目前没有需要覆盖的颜色，保留文件是为了后续启动画面用色。
+-->
+<resources />

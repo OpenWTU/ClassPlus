@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  关闭所有备份/迁移通道。
+  TokenStore 用 Keystore 加密，但加密串一旦被备份到另一台设备，
+  那边的 Keystore 解不开 —— 结果是"恢复了但登录坏了"，
+  比不备份更糟。且凭证本就不该离开本机。
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="file" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="file" path="." />
+    </device-transfer>
+</data-extraction-rules>

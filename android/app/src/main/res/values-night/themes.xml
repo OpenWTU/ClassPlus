@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      暗色模式主题。
+      关键只有一条：windowBackground 必须跟着变深。
+
+      原来固定写 @android:color/white，暗色模式下 WebView 起来之前会先闪一帧
+      纯白 —— 那是很刺眼的，尤其晚上。
+      这里的颜色对齐网页 `‐‐cp-bg` 的暗色值（zinc-950 附近的深灰蓝）。
+    -->
+    <style name="Theme.ClassPlus" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/brand</item>
+        <item name="colorPrimaryDark">@color/brand_dark</item>
+        <item name="colorAccent">@color/brand</item>
+        <item name="android:windowBackground">@color/bg_night</item>
+    </style>
+</resources>

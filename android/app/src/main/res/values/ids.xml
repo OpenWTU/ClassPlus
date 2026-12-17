@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      用 View tag 把 JsBridge 挂到 WebView 上，供 onApplyWindowInsets 回写安全区。
+      单独定义 id 是为了跨版本稳定（动态生成的 id 会在重建后变化）。
+    -->
+    <item name="tag_bridge" type="id" />
+</resources>

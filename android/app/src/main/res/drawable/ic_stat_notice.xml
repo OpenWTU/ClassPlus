@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 通知小图标必须是纯白轮廓（系统会按主题染色），带颜色会被涂成一块方块 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12,22a2.2,2.2 0,0 0,2.2 -2.2h-4.4A2.2,2.2 0,0 0,12 22zM19,16.5v-5.6c0,-3.1 -1.8,-5.7 -4.8,-6.3V4a2.2,2.2 0,0 0,-4.4 0v0.6C6.8,5.2 5,7.8 5,10.9v5.6L3.5,18v1h17v-1z" />
+</vector>

@@ -1,0 +1,60 @@
+# ---- 依赖与构建产物 ----
+node_modules/
+.pnpm-store/
+dist/
+build/
+out/
+.next/
+.turbo/
+*.tsbuildinfo
+
+# ---- 环境与凭据（绝不入库） ----
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.jks
+keystore.properties
+*.token
+
+# ---- Prisma ----
+packages/db/prisma/*.db
+packages/db/prisma/migrations/dev/
+
+# ---- 本地数据与备份 ----
+data/
+backups/
+*.sqlite
+*.sqlite3
+*.db
+
+# ---- 日志与缓存 ----
+*.log
+logs/
+coverage/
+.cache/
+
+# ---- 编辑器与系统 ----
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# 本地预览配置（代理到远端 API 用）
+apps/web/vite.preview.config.ts
+
+# 构建产物不该出现在 src 里（会盖住 index.ts、也会误导 review）
+packages/shared/src/index.js
+packages/shared/src/index.d.ts
+
+# Python
+__pycache__/
+*.pyc
+
+# 本机 SDK/工具路径
+local.properties
+
+# HarmonyOS / 构建缓存
+.hvigor/

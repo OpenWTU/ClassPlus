@@ -1,0 +1,8 @@
+# 签名密钥与口令：绝对不能进 git
+keystore/
+keystore.properties
+# Gradle 产物
+.gradle/
+build/
+app/build/
+local.properties

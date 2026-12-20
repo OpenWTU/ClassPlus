@@ -1,5 +1,5 @@
 import { Navigate, useNavigate } from '@tanstack/react-router';
-import { ExternalLink, GraduationCap, KeyRound, LoaderCircle, Moon, ShieldCheck, Sun, UserRound } from 'lucide-react';
+import { ExternalLink, Eye, EyeOff, GraduationCap, KeyRound, LoaderCircle, Moon, ShieldCheck, Sun, UserRound } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { api, ApiError } from '@/lib/api';
@@ -27,6 +27,7 @@ export function LoginPage() {
   const [submitting, setSubmitting] = useState(false);
   const [gate, setGate] = useState(false);
   const [passwordDialogOpen, setPasswordDialogOpen] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
 
   // SSO：探测可用性 + 接管回调带回的令牌（token 放在 URL fragment，不会发给服务器）
   useEffect(() => {
@@ -153,7 +154,7 @@ export function LoginPage() {
           {resolved === 'dark' ? <Sun className="size-4" /> : <Moon className="size-4" />}
         </button>
 
-        <div className="w-full max-w-sm">
+        <div className="w-full max-w-sm rounded-2xl border border-border bg-surface p-6 shadow-card lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none">
           <div className="mb-6 flex items-center gap-2 lg:hidden">
             <span className="flex size-9 items-center justify-center rounded-[10px] bg-brand text-brand-fg">
               <GraduationCap className="size-5" aria-hidden />
@@ -190,10 +191,20 @@ export function LoginPage() {
               <Input
                 id="password"
                 name="password"
-                type="password"
+                type={showPassword ? 'text' : 'password'}
                 autoComplete="current-password"
                 placeholder="请输入密码"
                 leftSlot={<KeyRound className="size-4" />}
+                rightSlot={
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    className="rounded-md p-1 text-fg-subtle transition-colors hover:text-fg"
+                    aria-label={showPassword ? '隐藏密码' : '显示密码'}
+                  >
+                    {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                  </button>
+                }
                 value={values.password}
                 invalid={Boolean(errors.password)}
                 onChange={(e) => {

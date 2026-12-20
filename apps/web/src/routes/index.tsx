@@ -3,32 +3,28 @@ import { Link } from '@tanstack/react-router';
 import {
   Activity,
   ArrowRight,
-  CalendarCheck,
-  ClipboardList,
-  Database,
-  FolderOpen,
-  RefreshCw,
-  Settings as SettingsIcon,
-  Trophy,
-  Users,
   Bell,
-  CheckSquare,
+  CalendarCheck,
   CalendarDays,
   CalendarX,
-  LayoutDashboard,
-  ScrollText,
+  Database,
+  RefreshCw,
+  Settings as SettingsIcon,
+  Users,
 } from 'lucide-react';
-import { PageHeader } from '@/components/PageHeader';
+import { ALL_NAV_ITEMS, NAV_GROUP_LABELS, filterNavByRole, type NavItem } from '@/components/nav-config';
 import { InstallCard } from '@/components/InstallCard';
+import { PageHeader } from '@/components/PageHeader';
 import { StatCard } from '@/components/StatCard';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
 import { Skeleton } from '@/components/ui/skeleton';
+import { NoticeUnreadBadge } from '@/features/notice/NoticeUnreadBadge';
+import { ViewAsSwitcher } from '@/features/workspace/ViewAsSwitcher';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { ViewAsSwitcher } from '@/features/workspace/ViewAsSwitcher';
 import { cn } from '@/lib/cn';
 import { queryKeys } from '@/lib/query';
 
@@ -50,36 +46,39 @@ const ROLE_LABEL: Record<string, string> = {
   cross_class_admin: '跨班管理员',
 };
 
-const QUICK_LINKS = [
-  { to: '/notices', label: '通知', desc: '班级公告与已读', icon: Bell },
-  { to: '/todos', label: '待办', desc: '个人与班级任务', icon: CheckSquare },
-  { to: '/timetable', label: '课表', desc: '本周课程安排', icon: CalendarDays },
-  { to: '/checkin', label: '签到', desc: '扫码 / 定位签到', icon: CalendarCheck },
-  { to: '/leave', label: '请假', desc: '申请与审批请假', icon: CalendarX },
-  { to: '/signup', label: '报名', desc: '活动组别与候补', icon: ClipboardList },
-  { to: '/score', label: '积分', desc: '明细与排名', icon: Trophy },
-  { to: '/files', label: '文件', desc: '班务 / 公共资料', icon: FolderOpen },
-  { to: '/members', label: '成员', desc: '花名册与职务', icon: Users },
-  { to: '/settings', label: '设置', desc: '账号与偏好', icon: SettingsIcon },
+/** 首页顶部 4 个最高频的一键直达场景卡（符合学生与班委日常直觉） */
+const HERO_ACTIONS = [
+  {
+    to: '/checkin',
+    label: '立即签到',
+    desc: '扫码或定位快速打卡',
+    icon: CalendarCheck,
+    primary: true,
+  },
+  {
+    to: '/timetable',
+    label: '今日课表',
+    desc: '查看本周课程与教室',
+    icon: CalendarDays,
+    primary: false,
+  },
+  {
+    to: '/leave',
+    label: '请假审批',
+    desc: '提交假条或查看进度',
+    icon: CalendarX,
+    primary: false,
+  },
+  {
+    to: '/notices',
+    label: '班级通知',
+    desc: '重要公告与已读回执',
+    icon: Bell,
+    primary: false,
+  },
 ] as const;
 
-/**
- * 班委专属入口。
- *
- * 这两个页面（管理总览、审计查询）此前**只有知道 URL 才进得去**，
- * 界面上没有任何链接——功能做完了却没人找得到。放在这里补上入口。
- *
- * 学生不渲染这两项：后端本来就会 403，没必要让人点进去再被拒。
- */
-/** 班委及以上：总览（后端 `assertOfficer`） */
-const OFFICER_LINKS = [
-  { to: '/overview', label: '总览', desc: '今日考勤与风险', icon: LayoutDashboard },
-] as const;
-
-/** 班长及以上：审计日志（后端 `@RequireRole('class_admin')`） */
-const ADMIN_LINKS = [
-  { to: '/audit', label: '审计', desc: '谁改了什么', icon: ScrollText },
-] as const;
+const GROUP_ORDER: NavItem['group'][] = ['daily', 'class', 'manage'];
 
 function greeting(): string {
   const hour = new Date().getHours();
@@ -97,7 +96,7 @@ function formatUptime(sec: number): string {
   return `${Math.floor(sec / 86400)} 天`;
 }
 
-/** 受保护路由：工作台 `/` */
+/** 受保护路由：工作台 `/`（多端任务导向首页） */
 export function DashboardPage() {
   const { user, workspaces, currentWorkspace, platform } = useAuth();
 
@@ -110,10 +109,16 @@ export function DashboardPage() {
 
   const managedCount = workspaces.filter((ws) => ws.canManage).length;
   const online = health.data?.ok === true;
+  const visibleItems = filterNavByRole(
+    ALL_NAV_ITEMS.filter((item) => item.to !== '/'),
+    {
+      canOfficer: currentWorkspace?.canOfficer,
+      canManage: currentWorkspace?.canManage,
+    },
+  );
 
   return (
-    <div className="space-y-4">
-      {/* 构件 2 · PageStrip：工作台的「头」保持轻，一屏重心让给下方今日流水 */}
+    <div className="space-y-4 sm:space-y-5">
       <PageHeader
         compact
         title={`${greeting()}，${user?.name ?? '同学'}`}
@@ -124,16 +129,56 @@ export function DashboardPage() {
         }
       />
 
-      {/* 概览指标 */}
-      {/*
-        三张卡，不再有「服务状态」。
+      {/* 高频一步直达区：首屏最显眼位置解决 80% 日常操作 */}
+      <section aria-label="高频快捷操作" className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+        {HERO_ACTIONS.map((action) => {
+          const Icon = action.icon;
+          return (
+            <Link
+              key={action.to}
+              to={action.to}
+              className={cn(
+                'group relative flex min-h-[76px] items-center gap-3 rounded-2xl border p-3.5 transition-all active:scale-[0.99]',
+                action.primary
+                  ? 'border-brand/30 bg-brand text-brand-fg shadow-card hover:bg-brand-hover'
+                  : 'border-border bg-surface text-fg shadow-xs hover:border-brand/35 hover:bg-surface-hover/50',
+              )}
+            >
+              <span
+                className={cn(
+                  'flex size-10 shrink-0 items-center justify-center rounded-xl',
+                  action.primary ? 'bg-white/15 text-white' : 'bg-brand-soft text-brand',
+                )}
+              >
+                <Icon className="size-5" aria-hidden />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="flex items-center gap-1.5 text-[14px] font-semibold">
+                  <span className="truncate">{action.label}</span>
+                  {action.to === '/notices' ? <NoticeUnreadBadge /> : null}
+                </span>
+                <span
+                  className={cn(
+                    'mt-0.5 block truncate text-[11px]',
+                    action.primary ? 'text-white/80' : 'text-fg-subtle',
+                  )}
+                >
+                  {action.desc}
+                </span>
+              </span>
+              <ArrowRight
+                className={cn(
+                  'hidden size-4 shrink-0 transition-transform group-hover:translate-x-0.5 sm:block',
+                  action.primary ? 'text-white/80' : 'text-fg-subtle',
+                )}
+                aria-hidden
+              />
+            </Link>
+          );
+        })}
+      </section>
 
-        原来第 4 张卡是「服务状态 / 正常 / API v0.1.0」，而右栏下面还有一个
-        **同名卡片**「服务状态」（API 运行正常 / 数据库已连接 / 版本 / 运行时长 /
-        检测时间 / 刷新按钮）—— 同一屏里同一个指标出现两次，其中一次还是残缺版。
-        详细的那个信息更全，留它；统计条这里撤掉，`.col-span-2` 让手机端
-        第三张卡占满整行，而不是孤零零挂在左下角。
-      */}
+      {/* 概览指标 */}
       <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-3">
         <StatCard label="我的工作区" value={workspaces.length} unit="个" icon={<Users className="size-4" />} />
         <StatCard
@@ -155,12 +200,12 @@ export function DashboardPage() {
       </div>
 
       <div className="grid gap-4 lg:grid-cols-[1.6fr_1fr]">
-        {/* 快捷入口 */}
+        {/* 分组功能大厅 */}
         <Card className="h-fit">
           <CardHeader>
             <div>
-              <CardTitle>快捷入口</CardTitle>
-              <p className="mt-0.5 text-[12px] text-fg-muted">常用班务，一键直达</p>
+              <CardTitle>全部功能</CardTitle>
+              <p className="mt-0.5 text-[12px] text-fg-muted">按使用场景清晰分组，桌面端也可按 ⌘K 搜索直达</p>
             </div>
             {currentWorkspace?.canManage ? (
               <Badge tone="brand">可管理</Badge>
@@ -168,50 +213,45 @@ export function DashboardPage() {
               <Badge tone="outline">班委</Badge>
             ) : null}
           </CardHeader>
-          <CardContent>
-            {/*
-              窄屏（<480px）单列、中等屏两列、桌面三列。
-
-              原来是硬编码 `grid-cols-2 sm:grid-cols-3`：320~430px 的机器上
-              每格只有约 150px，图标 32 + 内边距 20 之后留给文字不到 90px，
-              于是 10 个入口的副标题全被截成「班级…」「个人…」「扫码…」
-              （320px 截图上最惨，"班务 …" 只剩两个字），副标题等于没有。
-
-              单列后每行占满宽度，副标题完整；条数多但行高 52px，
-              整块比原来 5 行 × 2 列堆叠出来的高度只多一点，可读性完全不同。
-            */}
-            <div className="grid grid-cols-1 gap-2 min-[480px]:grid-cols-2 min-[480px]:gap-2.5 lg:grid-cols-3">
-              {[
-                ...QUICK_LINKS,
-                ...(currentWorkspace?.canOfficer || currentWorkspace?.canManage ? OFFICER_LINKS : []),
-                ...(currentWorkspace?.canManage ? ADMIN_LINKS : []),
-              ].map((item) => {
-                const Icon = item.icon;
-                return (
-                  <Link
-                    key={item.to}
-                    to={item.to}
-                    className={cn(
-                      'group flex items-center gap-2.5 rounded-[10px] border border-border bg-surface px-2.5 py-2 transition-colors',
-                      'hover:border-brand/35 hover:bg-brand-soft/40',
-                    )}
-                  >
-                    <span className="flex size-8 shrink-0 items-center justify-center rounded-[8px] bg-brand-soft text-brand">
-                      <Icon className="size-4" aria-hidden />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[13px] font-medium text-fg">{item.label}</span>
-                      {/*
-                        单列时副标题完整显示；只有在「两列及以上的窄格」里才需要截断兜底，
-                        所以它跟着列数走而不是跟着视口走 —— 用 min-[480px] 收窄字号。
-                      */}
-                      <span className="block truncate text-[11px] text-fg-subtle">{item.desc}</span>
-                    </span>
-                    <ArrowRight className="size-3.5 shrink-0 text-fg-subtle transition-transform group-hover:translate-x-0.5" />
-                  </Link>
-                );
-              })}
-            </div>
+          <CardContent className="space-y-4">
+            {GROUP_ORDER.map((group) => {
+              const items = visibleItems.filter((it) => it.group === group);
+              if (items.length === 0) return null;
+              return (
+                <div key={group} className="space-y-2">
+                  <p className="text-[11px] font-medium tracking-wide text-fg-subtle">
+                    {NAV_GROUP_LABELS[group]}
+                  </p>
+                  <div className="grid grid-cols-1 gap-2 min-[480px]:grid-cols-2 sm:gap-2.5 xl:grid-cols-3">
+                    {items.map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <Link
+                          key={item.to}
+                          to={item.to}
+                          className={cn(
+                            'group flex min-h-[54px] items-center gap-2.5 rounded-xl border border-border bg-surface px-3 py-2 transition-colors',
+                            'hover:border-brand/35 hover:bg-brand-soft/40',
+                          )}
+                        >
+                          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-brand-soft text-brand">
+                            <Icon className="size-4" aria-hidden />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="flex items-center gap-1.5 truncate text-[13px] font-medium text-fg">
+                              <span className="truncate">{item.label}</span>
+                              {item.to === '/notices' ? <NoticeUnreadBadge /> : null}
+                            </span>
+                            <span className="block truncate text-[11px] text-fg-subtle">{item.desc}</span>
+                          </span>
+                          <ArrowRight className="size-3.5 shrink-0 text-fg-subtle transition-transform group-hover:translate-x-0.5" />
+                        </Link>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
           </CardContent>
         </Card>
 
@@ -239,11 +279,6 @@ export function DashboardPage() {
                   />
                   <div className="flex flex-wrap gap-1.5 pt-0.5">
                     <Badge tone="outline">{currentWorkspace.duty ?? '未设职务'}</Badge>
-                    {/*
-                      班务区写权限是**班委**的，不是班长专属。
-                      原来用 canManage 判断，学委/团支书等委员看不到这个徽章，
-                      会以为自己没有班务写入权。
-                    */}
                     {currentWorkspace.canOfficer || currentWorkspace.canManage ? (
                       <Badge tone="accent">班务可写</Badge>
                     ) : null}
@@ -325,13 +360,6 @@ export function DashboardPage() {
             </CardContent>
           </Card>
 
-          {/*
-            「把 ClassPlus 装到桌面」—— 放在最后一格，用户往下划才看到。
-
-            位置是刻意的：首屏弹安装提示是最招人烦的 PWA 反模式。
-            卡片自己判断够不够格（签到过 1 次 / 浏览过 2 个路由 / 没说过"以后再说"），
-            不够格时整块不渲染（详见 components/InstallCard.tsx）。
-          */}
           <InstallCard />
         </div>
       </div>

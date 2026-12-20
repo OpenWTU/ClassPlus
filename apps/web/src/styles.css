@@ -323,3 +323,21 @@
 @utility animate-cp-spin {
   animation: cp-spin 700ms linear infinite;
 }
+
+/* ---------- 多端触控与滚动条优化 ---------- */
+button,
+a,
+[role="button"],
+[role="switch"] {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+.scrollbar-none {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}

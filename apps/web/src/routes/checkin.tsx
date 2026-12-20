@@ -1,23 +1,14 @@
-import { Tabs } from '@/components/ui/tabs';
-import { PageHeader } from '@/components/PageHeader';
-import { useAuth } from '@/lib/auth';
+import { Link } from '@tanstack/react-router';
+import { Archive, QrCode } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { PageHeader } from '@/components/PageHeader';
+import { buttonClass, PageContainer, QuickPills } from '@/components/ui';
 import { CheckinHome } from '@/features/checkin/CheckinFocus';
 import { CheckinManageView } from '@/features/checkin/CheckinManageView';
+import { PresenceStatusBadge } from '@/features/checkin/PresenceRosterCard';
 import { ScanCheckinDialog } from '@/features/checkin/ScanCheckinDialog';
+import { useAuth } from '@/lib/auth';
 
-/**
- * `/checkin` —— 意图优先的签到页。
- *
- * 两条视图，按 `canManage` 分段（不是把班委块叠在学生页上）：
- *  - 学生：`CheckinHome` —— 一屏一个结论，零点击能签就零点击；
- *  - 班委：顶部分段控件「我的签到 / 管理」，我的签到 = 同一个 `CheckinHome`（班委也要签到），
- *    管理 = `CheckinManageView`（搜索 / 筛选 / 新建 / 卡片网格 / 我的签到，原样保留）。
- *
- * 落地参数（大屏二维码 `/checkin?a=<id>&t=<token>`、底栏扫码 `/checkin?scan=1`）仍在
- * 这里处理：读一次原始 query、清掉 URL、把 token 交给 `ScanCheckinDialog` 自动提交。
- * `?all=1` 只做一件事：把「其它活动」折叠区初始展开。
- */
 interface QrLanding {
   activityId: string | null;
   token: string | null;
@@ -40,6 +31,7 @@ function readLanding(): QrLanding {
 
 type Segment = 'mine' | 'manage';
 
+/** 受保护路由：签到 `/checkin`（全端响应式重构版） */
 export function CheckinPage() {
   const { canOfficer, currentWorkspace } = useAuth();
 
@@ -50,7 +42,6 @@ export function CheckinPage() {
 
   useEffect(() => {
     if (!landing.token && !landing.scan) return;
-    // 限次 token 只允许用一次：清掉 URL，刷新页面不会重复提交
     window.history.replaceState({}, '', '/checkin');
   }, [landing]);
 
@@ -66,52 +57,72 @@ export function CheckinPage() {
     />
   );
 
-  /* ---------------------------------------------------------------- 学生 */
-
-  /**
-   * 用 `canOfficer`（班委及以上）而不是 `canManage`（班长及以上）。
-   *
-   * 签到管理（新建活动、二维码、代签、导出）是**班委**的权限，
-   * 后端 `POST /activities` 要求的也是 `@RequireRole('class_officer')`。
-   * 原来前端拿 `canManage` 判断，学委/团支书/各委员全被挡在「我的签到」页，
-   * 点不到「新建活动」—— 前后端口径不一致。
-   */
   if (!canOfficer) {
     return (
-      <>
-        <CheckinHome forceAll={landing.all} />
+      <PageContainer maxWidth="narrow">
+        <PageHeader
+          compact
+          title="签到"
+          description={currentWorkspace?.name ?? '未选择班级'}
+          actions={
+            landing.activityId ? (
+              <PresenceStatusBadge activityId={landing.activityId} />
+            ) : undefined
+          }
+        />
+        <CheckinHome embedded forceAll={landing.all} />
         {landingDialog}
-      </>
+      </PageContainer>
     );
   }
 
-  /* ---------------------------------------------------------------- 班委 */
-
   return (
-    <div className="space-y-4">
+    <PageContainer>
       <PageHeader
         title="签到"
-        description={currentWorkspace?.name ?? '未选择班级'}
+        description={
+          currentWorkspace
+            ? `${currentWorkspace.name} · 支持扫码/定位签到与班委考勤管理`
+            : '未选择班级'
+        }
         actions={
-          <Tabs
-            variant="pill"
-            items={[
-              { value: 'mine', label: '我的签到' },
-              { value: 'manage', label: '管理' },
-            ]}
-            value={segment}
-            onChange={(value) => setSegment(value as Segment)}
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            <QuickPills
+              aria-label="签到视图切换"
+              value={segment}
+              onChange={setSegment}
+              options={[
+                { value: 'mine', label: '我的签到' },
+                { value: 'manage', label: '管理签到' },
+              ]}
+            />
+            <Link
+              to="/scan-students"
+              className={buttonClass({ variant: 'outline', size: 'sm' })}
+            >
+              <QrCode className="size-3.5" aria-hidden />
+              扫学生码
+            </Link>
+            <Link
+              to="/archive"
+              className={buttonClass({ variant: 'ghost', size: 'sm' })}
+            >
+              <Archive className="size-3.5" aria-hidden />
+              考勤归档
+            </Link>
+          </div>
         }
       />
 
       {segment === 'manage' ? (
         <CheckinManageView onOpenMine={() => setSegment('mine')} />
       ) : (
-        <CheckinHome embedded forceAll={landing.all} />
+        <div className="mx-auto max-w-3xl">
+          <CheckinHome embedded forceAll={landing.all} />
+        </div>
       )}
 
       {landingDialog}
-    </div>
+    </PageContainer>
   );
 }

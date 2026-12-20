@@ -1,19 +1,31 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bell, BellRing, ChevronDown, MailOpen, Plus, RefreshCw, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
+import {
+  Bell,
+  BellRing,
+  ChevronDown,
+  MailOpen,
+  Plus,
+  RefreshCw,
+  Search,
+  SlidersHorizontal,
+  Trash2,
+} from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
+import { PageHeader } from '@/components/PageHeader';
 import { Pagination } from '@/components/Pagination';
-import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
-import { Dialog } from '@/components/ui/dialog';
-import { EmptyState } from '@/components/ui/empty-state';
-import { Input } from '@/components/ui/input';
-import { Skeleton } from '@/components/ui/skeleton';
-import { Tabs } from '@/components/ui/tabs';
-import { useToast } from '@/components/ui/toast';
-import { errorMessage } from '@/lib/api';
-import { useAuth, useClassCode } from '@/lib/auth';
-import { cn } from '@/lib/cn';
+import {
+  Button,
+  Card,
+  Dialog,
+  EmptyState,
+  FilterBar,
+  Input,
+  PageContainer,
+  QuickPills,
+  Skeleton,
+  useToast,
+} from '@/components/ui';
 import { noticeApi } from '@/features/notice/api';
 import { CollapseRow } from '@/features/notice/CollapseRow';
 import { useUnreadNoticeCount } from '@/features/notice/hooks';
@@ -23,21 +35,13 @@ import { NoticeCard } from '@/features/notice/NoticeCard';
 import { NoticeDetailSheet } from '@/features/notice/NoticeDetailSheet';
 import { PublishNoticeDialog } from '@/features/notice/PublishNoticeDialog';
 import type { NoticeRow } from '@/features/notice/types';
+import { errorMessage } from '@/lib/api';
+import { useAuth, useClassCode } from '@/lib/auth';
+import { cn } from '@/lib/cn';
 
-/** 折叠区里已读卡片一次渲染的条数 */
 const READ_PAGE = 10;
 
-/**
- * 通知 /notices
- * ---------------------------------------------------------------
- * 一屏一结论：**未读**是一等公民（置顶 + 左竖条 + 摘要），已读整体收进一行折叠。
- * 首屏只有：未读 N（大数字）+ 全部/未读 两个 tab + 两三个文字链，
- * 6 个分类 tab、常驻搜索框、页头「未读 N」徽章全部撤掉；
- * 分类信息由每张卡上的徽章表达，需要筛选时才在「更多分类」里展开（搜标题/正文也在这里）。
- *
- * 班委：页头「发布通知」、详情抽屉里的「已读 N/M + 未读/已读名单」原样保留。
- * 打开详情即写已读回执（`GET /notices/:id`），列表与未读数随之刷新，卡片自己移到「已读」。
- */
+/** 通知 `/notices`（全端响应式重构版） */
 export function NoticesPage() {
   const classCode = useClassCode();
   const { canManage, hasRole, user } = useAuth();
@@ -51,7 +55,6 @@ export function NoticesPage() {
   const [keyword, setKeyword] = useState('');
   const [query, setQuery] = useState('');
   const [readOpen, setReadOpen] = useState(false);
-  /** 已读一次只铺 30 条，避免一次挂几百张卡片；「再看 N 条」一次加 30 */
 
   const [openId, setOpenId] = useState<string | null>(null);
   const [preview, setPreview] = useState<NoticeRow | null>(null);
@@ -59,17 +62,11 @@ export function NoticesPage() {
   const [editTarget, setEditTarget] = useState<NoticeRow | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<NoticeRow | null>(null);
 
-  // 搜索框防抖 300ms
   useEffect(() => {
     const timer = window.setTimeout(() => setQuery(keyword.trim()), 300);
     return () => window.clearTimeout(timer);
   }, [keyword]);
 
-  /**
-   * 一次拉满（服务端上限 200 条）而不是 20 条一页：
-   * 列表接口没有「未读」筛选参数，未读/已读只能在客户端分区，
-   * 分页会让「未读置顶」在翻页时失真。通知量本来就小，一次取完最诚实。
-   */
   const listQuery = useQuery({
     queryKey: noticeKeys.list(classCode, category, query, 1),
     queryFn: () =>
@@ -87,17 +84,14 @@ export function NoticesPage() {
   const unreadCount = unread.data ?? 0;
 
   const items = listQuery.data?.items;
-  /** 未读在前（filter 保持服务端顺序：置顶 → 发布时间倒序），已读在后 */
   const unreadItems = useMemo(() => (items ?? []).filter((notice) => !notice.isRead), [items]);
   const readItems = useMemo(() => (items ?? []).filter((notice) => notice.isRead), [items]);
 
-  /** 已读列表分页：每页 10 条（原来「再看 30 条」会越点越长） */
   const [readPage, setReadPage] = useState(1);
   const readTotalPages = Math.max(1, Math.ceil(readItems.length / READ_PAGE));
   const readSafePage = Math.min(readPage, readTotalPages);
   const pagedReadItems = readItems.slice((readSafePage - 1) * READ_PAGE, readSafePage * READ_PAGE);
 
-  // 换班级或换筛选条件后回到第一页，避免沿用上一份列表的页码跳过开头
   useEffect(() => {
     setReadPage(1);
   }, [classCode, category, query, tab]);
@@ -115,7 +109,6 @@ export function NoticesPage() {
     setFormOpen(true);
   };
 
-  /** 详情抽屉 → 编辑：先关抽屉（两层浮层同为 z-[80]，同开必然打架） */
   const openEdit = (notice: NoticeRow) => {
     setEditTarget(notice);
     setFormOpen(true);
@@ -155,80 +148,70 @@ export function NoticesPage() {
     ));
 
   return (
-    <div className="space-y-4">
-      {/* 构件 2 · PageStrip：左标题 + 右未读数（点击滚动到未读区） */}
-      <div className="flex min-h-10 items-end justify-between gap-2 border-b border-border pb-2">
-        <h1 className="text-[15px] font-semibold text-fg">通知</h1>
-        <div className="flex items-center gap-3">
-          <span className="text-[11px] text-fg-subtle">
-            {!listQuery.data || (items?.length ?? 0) === 0
-              ? ''
-              : unreadCount > 0
-                ? `未读 ${unreadCount} 条`
-                : '全部已读'}
-          </span>
-          {canPublish ? (
+    <PageContainer maxWidth="narrow">
+      <PageHeader
+        title="通知"
+        description={
+          !listQuery.data || (items?.length ?? 0) === 0
+            ? '班级公告与已读回执'
+            : unreadCount > 0
+              ? `当前有 ${unreadCount} 条未读通知，点开即可自动回执已读`
+              : '所有通知均已阅读'
+        }
+        actions={
+          canPublish ? (
             <Button
-              variant="outline"
-              leftIcon={<BellRing className="size-4" />}
-              className="h-9"
+              size="sm"
+              leftIcon={<BellRing className="size-3.5" />}
               onClick={openCreate}
             >
-              发布
+              发布通知
             </Button>
-          ) : null}
-        </div>
-      </div>
+          ) : undefined
+        }
+      />
 
-      {/* 两个 tab + 一个「更多分类」出口；这一行以下才是内容 */}
-      <div className="flex items-center gap-2">
-        <Tabs
-          variant="pill"
-          items={[
-            { value: 'all', label: '全部' },
-            {
-              value: 'unread',
-              label: '未读',
-              badge:
-                unreadCount > 0 ? (
-                  <span className="rounded-full bg-brand-soft px-1.5 text-[10px] font-semibold tabular-nums text-brand">
-                    {unreadCount > 99 ? '99+' : unreadCount}
-                  </span>
-                ) : null,
-            },
-          ]}
+      <FilterBar
+        actions={
+          <Button
+            variant={activeCategory ? 'soft' : 'ghost'}
+            size="sm"
+            rightIcon={
+              <ChevronDown
+                className={cn('size-3.5 transition-transform', panelOpen && 'rotate-180')}
+                aria-hidden
+              />
+            }
+            aria-expanded={panelOpen}
+            onClick={() => setPanelOpen((prev) => !prev)}
+          >
+            <SlidersHorizontal className="size-3.5" aria-hidden />
+            {activeCategory ?? '分类筛选'}
+          </Button>
+        }
+      >
+        <QuickPills
+          aria-label="通知阅读状态筛选"
           value={tab}
-          onChange={(value) => setTab(value === 'unread' ? 'unread' : 'all')}
-          className="[&>button]:min-h-11 [&>button]:px-4"
+          onChange={setTab}
+          options={[
+            { value: 'all', label: '全部通知', count: items?.length ?? 0 },
+            { value: 'unread', label: '未读', count: unreadCount },
+          ]}
         />
-        <Button
-          variant={activeCategory ? 'soft' : 'ghost'}
-          size="sm"
-          className="ml-auto h-11 shrink-0"
-          rightIcon={
-            <ChevronDown
-              className={cn('size-3.5 transition-transform', panelOpen && 'rotate-180')}
-              aria-hidden
-            />
-          }
-          aria-expanded={panelOpen}
-          onClick={() => setPanelOpen((prev) => !prev)}
-        >
-          <SlidersHorizontal className="size-3.5" aria-hidden />
-          {activeCategory ?? '更多分类'}
-        </Button>
-      </div>
-
-      {panelOpen ? (
-        <Card padding="sm" className="animate-fade-in space-y-2.5">
+        <div className="min-w-[11rem] flex-1 sm:max-w-[14rem]">
           <Input
             value={keyword}
             placeholder="搜索标题或正文…"
             leftSlot={<Search className="size-3.5" />}
             onChange={(event) => setKeyword(event.target.value)}
             aria-label="搜索通知"
-            className="h-11"
           />
+        </div>
+      </FilterBar>
+
+      {panelOpen ? (
+        <Card padding="sm" className="animate-fade-in space-y-2.5">
           <div className="flex flex-wrap gap-1.5">
             <FilterChip active={category === 'all'} onClick={() => setCategory('all')}>
               全部类别
@@ -247,9 +230,9 @@ export function NoticesPage() {
             <button
               type="button"
               onClick={clearFilters}
-              className="min-h-11 text-[12px] text-brand underline-offset-4 hover:underline"
+              className="text-[12px] font-medium text-brand underline-offset-4 hover:underline"
             >
-              清空筛选
+              清空全部筛选
             </button>
           ) : null}
         </Card>
@@ -270,7 +253,6 @@ export function NoticesPage() {
           <Button
             variant="outline"
             size="sm"
-            className="h-11"
             leftIcon={<RefreshCw className="size-3.5" />}
             onClick={() => void listQuery.refetch()}
           >
@@ -278,7 +260,7 @@ export function NoticesPage() {
           </Button>
         </Card>
       ) : listQuery.isLoading ? (
-        <div className="space-y-2">
+        <div className="space-y-2.5">
           {Array.from({ length: 3 }).map((_, index) => (
             <Card key={index} padding="sm" className="space-y-2">
               <Skeleton className="h-4 w-3/5" />
@@ -301,16 +283,11 @@ export function NoticesPage() {
             }
             action={
               hasFilter ? (
-                <Button variant="outline" size="sm" className="h-11" onClick={clearFilters}>
+                <Button variant="outline" size="sm" onClick={clearFilters}>
                   清空筛选
                 </Button>
               ) : canPublish ? (
-                <Button
-                  size="sm"
-                  className="h-11"
-                  leftIcon={<Plus className="size-4" />}
-                  onClick={openCreate}
-                >
+                <Button size="sm" leftIcon={<Plus className="size-4" />} onClick={openCreate}>
                   发布通知
                 </Button>
               ) : null
@@ -325,19 +302,14 @@ export function NoticesPage() {
               title="没有未读通知"
               description="都读过了，有新的会出现在这里。"
               action={
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-11"
-                  onClick={() => setTab('all')}
-                >
+                <Button variant="outline" size="sm" onClick={() => setTab('all')}>
                   看全部通知
                 </Button>
               }
             />
           </Card>
         ) : (
-          <section className="space-y-2">
+          <section className="space-y-2.5">
             <SectionLabel>未读 · {unreadItems.length}</SectionLabel>
             {renderCards(unreadItems, 'unread')}
           </section>
@@ -345,12 +317,12 @@ export function NoticesPage() {
       ) : (
         <>
           {unreadItems.length > 0 ? (
-            <section className="space-y-2">
+            <section className="space-y-2.5">
               <SectionLabel>未读 · {unreadItems.length}</SectionLabel>
               {renderCards(unreadItems, 'unread')}
             </section>
           ) : (
-            <p className="px-0.5 text-[12px] text-fg-subtle">没有未读通知。</p>
+            <p className="px-0.5 text-[12px] text-fg-subtle">当前没有未读通知。</p>
           )}
 
           {readItems.length > 0 ? (
@@ -363,10 +335,6 @@ export function NoticesPage() {
             >
               <div className="space-y-2">
                 {renderCards(pagedReadItems, 'read')}
-                {/*
-                  原来是「再看 30 条」累加——列表只会越来越长，翻不到头。
-                  改成每页 10 条的翻页，和请假/成员/审计一致。
-                */}
                 {readItems.length > READ_PAGE ? (
                   <Pagination
                     page={readSafePage}
@@ -382,7 +350,7 @@ export function NoticesPage() {
       )}
 
       {listQuery.data && listQuery.data.total > (items?.length ?? 0) ? (
-        <p className="px-0.5 text-[11px] text-fg-subtle">
+        <p className="px-0.5 text-[11.5px] text-fg-subtle">
           共 {listQuery.data.total} 条，这里显示最近 {items?.length ?? 0} 条。
         </p>
       ) : null}
@@ -435,7 +403,6 @@ export function NoticesPage() {
           <>
             <Button
               variant="outline"
-              className="h-11"
               disabled={removeMutation.isPending}
               onClick={() => setDeleteTarget(null)}
             >
@@ -443,7 +410,6 @@ export function NoticesPage() {
             </Button>
             <Button
               variant="danger"
-              className="h-11"
               loading={removeMutation.isPending}
               leftIcon={<Trash2 className="size-4" />}
               onClick={() => deleteTarget && removeMutation.mutate(deleteTarget)}
@@ -458,11 +424,10 @@ export function NoticesPage() {
           {deleteTarget?.pinned ? ' 这是一条置顶通知，删掉后列表会重新排序。' : ''}
         </p>
       </Dialog>
-    </div>
+    </PageContainer>
   );
 }
 
-/** 分区标题：未读 / 已读，12px 灰字 + 条数，不抢标题 */
 function SectionLabel({ children }: { children: ReactNode }) {
   return (
     <h2 className="flex items-center gap-1.5 px-0.5 text-[12px] font-medium tabular-nums text-fg-muted">
@@ -472,7 +437,6 @@ function SectionLabel({ children }: { children: ReactNode }) {
   );
 }
 
-/** 分类 chip：「更多分类」面板里的可点选项 */
 function FilterChip({
   active,
   onClick,
@@ -488,7 +452,7 @@ function FilterChip({
       aria-pressed={active}
       onClick={onClick}
       className={cn(
-        'min-h-11 rounded-full border px-3 text-[12px] font-medium transition-colors',
+        'min-h-9 rounded-full border px-3 text-[12px] font-medium transition-colors',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/45',
         active
           ? 'border-brand/40 bg-brand-soft text-brand'

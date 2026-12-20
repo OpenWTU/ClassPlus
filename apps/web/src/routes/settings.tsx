@@ -1,16 +1,20 @@
-import { useState } from 'react';
 import { Building2, Check, KeyRound, LogOut, UserRound } from 'lucide-react';
-import { PageHeader } from '@/components/PageHeader';
+import { useState } from 'react';
 import { ChangePasswordDialog } from '@/components/ChangePasswordDialog';
+import { PageHeader } from '@/components/PageHeader';
+import {
+  Avatar,
+  Badge,
+  Button,
+  Dialog,
+  PageContainer,
+  SectionBlock,
+} from '@/components/ui';
 import { MyCodeCard } from '@/features/checkin/MyCodeCard';
 import { AboutDiagnosticsCard } from '@/features/settings/AboutDiagnosticsCard';
 import { AppearanceCard } from '@/features/settings/AppearanceCard';
 import { PushSettingsCard } from '@/features/settings/PushSettingsCard';
-import { Avatar } from '@/components/ui/avatar';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardHeader, CardTitle } from '@/components/ui/card';
-import { Dialog } from '@/components/ui/dialog';
+import { SessionsCard } from '@/features/settings/SessionsCard';
 import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/cn';
 
@@ -29,90 +33,108 @@ const STATUS_LABEL: Record<string, string> = {
   left: '已离班',
 };
 
-/** 受保护路由：设置 `/settings`（移动端底部 Tab 的「我的」） */
+/** 受保护路由：设置 `/settings`（全端响应式重构版 + 补齐活跃会话管理） */
 export function SettingsPage() {
   const { user, workspaces, currentWorkspace, setWorkspace, platform, logout } = useAuth();
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [reloginOpen, setReloginOpen] = useState(false);
 
   return (
-    <div className="space-y-4">
+    <PageContainer>
       <PageHeader
-        compact
         title="设置"
-        description="账号、密码、工作区与外观偏好；修改密码后需要重新登录。"
+        description="管理个人签到码、账号安全、多端登录会话、工作区与外观偏好"
       />
 
-      <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
+      <div className="grid gap-4 lg:grid-cols-[1.35fr_1fr] lg:items-start">
         <div className="space-y-4">
-          {/* 我的签到码：学生出示、班委扫（30 秒自动轮换） */}
           <MyCodeCard />
 
-          {/* ---------------------------- 账号 ---------------------------- */}
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-1.5">
-                <UserRound className="size-4 text-fg-subtle" aria-hidden />
+          <SectionBlock
+            title={
+              <span className="inline-flex items-center gap-1.5">
+                <UserRound className="size-4 text-brand" aria-hidden />
                 账号信息
-              </CardTitle>
+              </span>
+            }
+            badge={
               <Badge tone={user?.status === 'active' ? 'success' : 'warning'} dot>
                 {STATUS_LABEL[user?.status ?? ''] ?? user?.status ?? '—'}
               </Badge>
-            </CardHeader>
-
-            <div className="flex items-center gap-3">
+            }
+            actions={
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setPasswordOpen(true)}
+                  leftIcon={<KeyRound className="size-3.5" />}
+                >
+                  修改密码
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => void logout()}
+                  leftIcon={<LogOut className="size-3.5" />}
+                >
+                  退出登录
+                </Button>
+              </div>
+            }
+          >
+            <div className="flex flex-wrap items-center gap-3">
               <Avatar name={user?.name ?? '?'} size="md" />
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <p className="truncate text-[15px] font-semibold text-fg">{user?.name ?? '—'}</p>
                 <p className="font-mono text-[12px] text-fg-subtle">{user?.sno ?? '—'}</p>
               </div>
               {user?.mustChangePassword ? (
-                <Badge tone="warning" className="ml-auto shrink-0">
+                <Badge tone="warning" className="shrink-0">
                   需修改初始密码
                 </Badge>
               ) : null}
             </div>
 
-            <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-[13px]">
-              <dt className="text-fg-subtle">当前身份</dt>
-              <dd className="text-fg">
-                {currentWorkspace ? ROLE_LABEL[currentWorkspace.role] ?? currentWorkspace.role : '—'}
-                {platform ? ' · 平台管理员' : ''}
-              </dd>
-              <dt className="text-fg-subtle">职务</dt>
-              <dd className="text-fg">{currentWorkspace?.duty ?? '未设置'}</dd>
-              <dt className="text-fg-subtle">可管理班务</dt>
-              <dd className="text-fg">{currentWorkspace?.canManage ? '是' : '否'}</dd>
+            <dl className="mt-4 grid grid-cols-1 gap-2 rounded-xl bg-surface-2/70 p-3 text-[13px] sm:grid-cols-3">
+              <div>
+                <dt className="text-[11.5px] text-fg-subtle">当前身份</dt>
+                <dd className="mt-0.5 font-medium text-fg">
+                  {currentWorkspace ? ROLE_LABEL[currentWorkspace.role] ?? currentWorkspace.role : '—'}
+                  {platform ? ' · 平台管理员' : ''}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11.5px] text-fg-subtle">班级职务</dt>
+                <dd className="mt-0.5 font-medium text-fg">{currentWorkspace?.duty ?? '未设置'}</dd>
+              </div>
+              <div>
+                <dt className="text-[11.5px] text-fg-subtle">管理权限</dt>
+                <dd className="mt-0.5 font-medium text-fg">
+                  {currentWorkspace?.canManage ? '可管理班务' : '普通成员'}
+                </dd>
+              </div>
             </dl>
+          </SectionBlock>
 
-            <div className="mt-3 flex flex-wrap gap-2">
-              <Button
-                variant="outline"
-                onClick={() => setPasswordOpen(true)}
-                leftIcon={<KeyRound className="size-4" />}
-              >
-                修改密码
-              </Button>
-              <Button variant="ghost" onClick={() => void logout()} leftIcon={<LogOut className="size-4" />}>
-                退出登录
-              </Button>
-            </div>
-          </Card>
+          {/* 补齐后端 /auth/sessions 与 /auth/sessions/revoke-all */}
+          <SessionsCard />
 
-          {/* --------------------------- 工作区 --------------------------- */}
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-1.5">
-                <Building2 className="size-4 text-fg-subtle" aria-hidden />
+          <SectionBlock
+            title={
+              <span className="inline-flex items-center gap-1.5">
+                <Building2 className="size-4 text-brand" aria-hidden />
                 我的工作区
-              </CardTitle>
-              <Badge tone="outline">{workspaces.length} 个</Badge>
-            </CardHeader>
-
+              </span>
+            }
+            badge={<Badge tone="outline">{workspaces.length} 个班级</Badge>}
+          >
             {workspaces.length === 0 ? (
-              <p className="text-[13px] text-fg-muted">还没有加入任何班级。请联系班长把你加入花名册。</p>
+              <p className="text-[13px] text-fg-muted">
+                还没有加入任何班级。请联系班长把你加入花名册。
+              </p>
             ) : (
-              <ul className="space-y-1.5">
+              <ul className="grid gap-2 sm:grid-cols-2">
                 {workspaces.map((ws) => {
                   const active = ws.slug === currentWorkspace?.slug;
                   return (
@@ -121,10 +143,10 @@ export function SettingsPage() {
                         type="button"
                         onClick={() => setWorkspace(ws.slug)}
                         className={cn(
-                          'flex min-h-[44px] w-full items-center gap-2.5 rounded-[10px] border px-2.5 py-2 text-left transition-colors',
+                          'flex min-h-[52px] w-full items-center gap-2.5 rounded-[12px] border px-3 py-2 text-left transition-all',
                           active
-                            ? 'border-brand/40 bg-brand-soft'
-                            : 'border-border bg-surface hover:bg-surface-hover',
+                            ? 'border-brand/50 bg-brand-soft shadow-sm'
+                            : 'border-border bg-surface hover:border-border-strong hover:bg-surface-hover',
                         )}
                       >
                         <span
@@ -137,22 +159,28 @@ export function SettingsPage() {
                           {active ? <Check className="size-4" /> : <Building2 className="size-4" />}
                         </span>
                         <span className="min-w-0 flex-1">
-                          <span className={cn('block truncate text-[13px] font-medium', active ? 'text-brand' : 'text-fg')}>
+                          <span
+                            className={cn(
+                              'block truncate text-[13px] font-medium',
+                              active ? 'text-brand' : 'text-fg',
+                            )}
+                          >
                             {ws.name}
                           </span>
-                          <span className="block truncate font-mono text-[11px] text-fg-subtle">{ws.code}</span>
+                          <span className="block truncate font-mono text-[11px] text-fg-subtle">
+                            {ws.code}
+                          </span>
                         </span>
                         <Badge tone={ws.canManage ? 'brand' : 'neutral'} className="shrink-0">
                           {ROLE_LABEL[ws.role] ?? ws.role}
                         </Badge>
-                        {active ? <span className="shrink-0 text-[11px] text-brand">当前</span> : null}
                       </button>
                     </li>
                   );
                 })}
               </ul>
             )}
-          </Card>
+          </SectionBlock>
         </div>
 
         <div className="space-y-4">
@@ -162,14 +190,12 @@ export function SettingsPage() {
         </div>
       </div>
 
-      {/* 修改密码：复用基座组件 */}
       <ChangePasswordDialog
         open={passwordOpen}
         onOpenChange={setPasswordOpen}
         onSuccess={() => setReloginOpen(true)}
       />
 
-      {/* 改密后提示重新登录 */}
       <Dialog
         open={reloginOpen}
         onOpenChange={setReloginOpen}
@@ -196,6 +222,6 @@ export function SettingsPage() {
           下次登录请使用刚设置的新密码；如果忘记了，需要联系班长在后台重置。
         </p>
       </Dialog>
-    </div>
+    </PageContainer>
   );
 }

@@ -1,21 +1,24 @@
-/**
- * `/screen/$activityId` —— 签到大屏（投影/教室屏幕）。
- *
- * 这条路由**挂在 rootRoute 下**，不进 `AppShell`：大屏要的是无导航壳的独立全屏，
- * 所以侧栏/顶栏/移动底栏都不会渲染。代价是 AppShell 的登录守卫也用不上了，
- * 这里自己补一个等价的守卫（loading → anonymous 跳 /login）。
- */
-
 import { Navigate, useParams } from '@tanstack/react-router';
+import { useEffect } from 'react';
 import { LiveScreen } from '@/features/screen/LiveScreen';
 import { ScreenFallback } from '@/features/screen/ScreenFallback';
 import { useAuth } from '@/lib/auth';
 
+/**
+ * `/screen/$activityId` —— 签到大屏（投影/教室独立全屏模式）。
+ */
 export function ScreenPage() {
-  // 与其它页面一致：用 `strict: false` 取参数，避免和路由表的 from 写法耦合
   const params = useParams({ strict: false }) as { activityId?: string };
   const activityId = params.activityId ?? '';
   const { status } = useAuth();
+
+  useEffect(() => {
+    const prev = document.title;
+    document.title = '签到大屏 · ClassPlus';
+    return () => {
+      document.title = prev;
+    };
+  }, []);
 
   if (status === 'loading') {
     return <ScreenFallback tone="loading" title="正在载入大屏" message="正在校验登录状态…" />;

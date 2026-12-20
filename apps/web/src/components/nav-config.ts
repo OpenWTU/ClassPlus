@@ -1,4 +1,5 @@
 import {
+  Archive,
   Bell,
   CalendarCheck,
   CalendarDays,
@@ -137,6 +138,15 @@ export const ALL_NAV_ITEMS: NavItem[] = [
     group: 'manage',
     minRole: 'officer',
     keywords: ['风险', '统计', '看板', 'overview', 'zonglan'],
+  },
+  {
+    to: '/archive',
+    label: '考勤归档',
+    desc: '自动归档巡检与手动补跑',
+    icon: Archive,
+    group: 'manage',
+    minRole: 'officer',
+    keywords: ['归档', '报表', '导出', 'archive', 'guidang'],
   },
   {
     to: '/audit',

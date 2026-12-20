@@ -58,6 +58,7 @@ const ScanStudentsPage = lazyRoute(() =>
 );
 const OverviewPage = lazyRoute(() => import('./routes/overview').then((m) => m.OverviewPage));
 const AuditPage = lazyRoute(() => import('./routes/audit').then((m) => m.AuditPage));
+const ArchivePage = lazyRoute(() => import('./routes/archive').then((m) => m.ArchivePage));
 
 function NotFoundPage() {
   return (
@@ -196,6 +197,12 @@ const auditRoute = createRoute({
   component: AuditPage,
 });
 
+const archiveRoute = createRoute({
+  getParentRoute: () => appLayoutRoute,
+  path: '/archive',
+  component: ArchivePage,
+});
+
 const routeTree = rootRoute.addChildren([
   loginRoute,
   screenRoute,
@@ -215,6 +222,7 @@ const routeTree = rootRoute.addChildren([
     settingsRoute,
     scanStudentsRoute,
     overviewRoute,
+    archiveRoute,
     auditRoute,
   ]),
 ]);

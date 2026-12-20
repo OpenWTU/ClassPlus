@@ -1,44 +1,44 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CalendarClock, CircleCheckBig, ListPlus, ListTodo, RefreshCw, Trash2 } from 'lucide-react';
+import {
+  CalendarClock,
+  CircleCheckBig,
+  ListPlus,
+  ListTodo,
+  RefreshCw,
+  Trash2,
+} from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { Button } from '@/components/ui/button';
+import { PageHeader } from '@/components/PageHeader';
 import { Pagination } from '@/components/Pagination';
-import { Card } from '@/components/ui/card';
-import { Dialog } from '@/components/ui/dialog';
-import { EmptyState } from '@/components/ui/empty-state';
-import { Skeleton } from '@/components/ui/skeleton';
-import { useToast } from '@/components/ui/toast';
-import { errorMessage } from '@/lib/api';
-import { useAuth, useClassCode } from '@/lib/auth';
-import { cn } from '@/lib/cn';
+import {
+  Button,
+  Card,
+  Dialog,
+  EmptyState,
+  FilterBar,
+  MetricStrip,
+  PageContainer,
+  QuickPills,
+  Skeleton,
+  useToast,
+} from '@/components/ui';
 import { todoApi } from '@/features/todo/api';
 import { CollapseRow } from '@/features/todo/CollapseRow';
-import { Segmented } from '@/features/signup/Segmented';
 import { todoKeys } from '@/features/todo/keys';
 import { bucketTodos, dueHint, formatDue, TODO_SCOPE_TABS } from '@/features/todo/meta';
 import { NewTodoDialog } from '@/features/todo/NewTodoDialog';
 import { TodoItem } from '@/features/todo/TodoItem';
 import { TodoSection } from '@/features/todo/TodoSection';
 import type { TodoRow, TodoScope } from '@/features/todo/types';
+import { errorMessage } from '@/lib/api';
+import { useAuth, useClassCode } from '@/lib/auth';
+import { cn } from '@/lib/cn';
 
-/** 未完成最多拉 100 条（服务端上限 200）；分区的判断全在前端做，首屏只渲染今天相关的 */
 const OPEN_SIZE = 100;
-/** 已完成列表每页 10 条：超过就分页，别一路滚到底 */
 const DONE_PAGE_SIZE = 10;
-/** 「已完成」只在展开时才请求 */
 const DONE_SIZE = 50;
 
-/**
- * 待办 /todos
- * ---------------------------------------------------------------
- * 一屏一结论：顶部只有一个 40px 的数字（今天+逾期共几条要处理），
- * 下面两块分区「已逾期」「今天到期」，行内勾选即完成（不跳页、不刷新整表）。
- * 「以后到期」「已完成」收进折叠行，收起时不挂载子树。
- * 统计卡（4 张）、状态筛选 tab（3 个）全部删除 —— 数字已经在结论行里。
- *
- * 班委：顶部多一个「我的 / 班级」分段控件，班级待办与新建待办能力一条不少；
- * 学生视图不渲染这个分段（班级待办不是学生要处理的事）。
- */
+/** 待办 `/todos`（全端响应式重构版） */
 export function TodosPage() {
   const classCode = useClassCode();
   const { user, canOfficer, hasRole } = useAuth();
@@ -48,16 +48,10 @@ export function TodosPage() {
   const mySno = user?.sno ?? '';
 
   const [scope, setScope] = useState<TodoScope>('my');
-  /**
-   * 实际生效的 scope：非班委一律按「我的」处理。
-   * 否则班委在「班级」分页时切到一个自己是学生的班级（或降权预览），
-   * 分段控件消失但 scope 仍停在 class，列表会继续按班级口径请求。
-   */
   const effectiveScope: TodoScope = canAssign ? scope : 'my';
   const [formOpen, setFormOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<TodoRow | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<TodoRow | null>(null);
-  /** 并发点击多条时每行独立 pending，单个 id 会被后完成的请求提前清空 */
   const [pendingIds, setPendingIds] = useState<Set<string>>(() => new Set());
   const [laterOpen, setLaterOpen] = useState(false);
   const [doneOpen, setDoneOpen] = useState(false);
@@ -75,13 +69,6 @@ export function TodosPage() {
     enabled: Boolean(classCode),
   });
 
-  /**
-   * 顶部统计（GET /todos/summary）。
-   *
-   * 这里原先没有接 —— 改版把 4 张卡删掉、改成用列表现算，
-   * 但后端 summary 一直没有调用方成了孤儿。统计口径（尤其「逾期」）
-   * 交给后端算更准：列表只取第一页，算不出全局逾期数。
-   */
   const summaryQuery = useQuery({
     queryKey: todoKeys.summary(classCode),
     queryFn: () => todoApi.summary(classCode ?? undefined),
@@ -105,11 +92,9 @@ export function TodosPage() {
   const openItems = openQuery.data?.items;
   const buckets = useMemo(() => bucketTodos(openItems ?? []), [openItems]);
   const nowCount = buckets.overdue.length + buckets.today.length;
-  /** 最紧的一条：逾期 > 今天 > 以后 > 无截止 */
   const nextTodo =
     buckets.overdue[0] ?? buckets.today[0] ?? buckets.later[0] ?? buckets.undated[0] ?? null;
   const laterCount = buckets.later.length + buckets.undated.length;
-  /** 结论行第二眼：逾期只说「已逾期 3 小时」，其余的给「今天 22:00 截止」 */
   const focusHint = nextTodo
     ? nextTodo.overdue
       ? (dueHint(true, nextTodo.dueAt) ?? null)
@@ -117,20 +102,18 @@ export function TodosPage() {
         ? `${formatDue(nextTodo.dueAt)} 截止`
         : null
     : null;
-  /** `?? []` 每次渲染都会造新数组；包一层 useMemo，下游 useMemo 才会真正生效 */
   const doneItems = useMemo(() => doneQuery.data?.items ?? [], [doneQuery.data]);
 
-  /** 已完成分页（切筛选/切班级时回到第 1 页） */
   const [donePage, setDonePage] = useState(1);
   useEffect(() => {
     setDonePage(1);
   }, [classCode, effectiveScope]);
-  // 切班后旧班待办的编辑/删除/新建弹窗不能继续留在旧对象上（提交会落到新班）
   useEffect(() => {
     setFormOpen(false);
     setEditTarget(null);
     setDeleteTarget(null);
   }, [classCode]);
+
   const doneTotalPages = Math.max(1, Math.ceil(doneItems.length / DONE_PAGE_SIZE));
   const doneSafePage = Math.min(donePage, doneTotalPages);
   const pagedDoneItems = useMemo(
@@ -140,7 +123,6 @@ export function TodosPage() {
 
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: todoKeys.listPrefix });
-    // summary 有 30s staleTime，完成/重开/删除后不主动失效会让顶部数字停在旧值
     void queryClient.invalidateQueries({ queryKey: todoKeys.summary(classCode) });
   };
 
@@ -174,21 +156,15 @@ export function TodosPage() {
     onError: (error) => toast.error(errorMessage(error)),
   });
 
-  /**
-   * 勾选框可用：全班待办任何成员可完成；否则只有指派对象 / 创建者。
-   * 后端 assertCanToggle 不认班委例外，前端多给入口只会换来 403。
-   */
   const canToggle = (todo: TodoRow): boolean => {
     if (todo.kind === 'class' && !todo.assigneeSno) return true;
     if (!mySno) return false;
     return todo.assigneeSno === mySno || todo.createdBySno === mySno;
   };
 
-  // 后端 `assertCreatorOrAdmin` 放行创建者与**班委**，前端别只要班长
   const canDelete = (todo: TodoRow): boolean =>
     (Boolean(mySno) && todo.createdBySno === mySno) || canOfficer;
 
-  /** 编辑入口：创建者 / 班长；已取消的待办后端会拒（`todo_cancelled`），干脆不给入口 */
   const canEdit = (todo: TodoRow): boolean =>
     todo.status !== 'cancelled' && ((Boolean(mySno) && todo.createdBySno === mySno) || canOfficer);
 
@@ -231,7 +207,6 @@ export function TodosPage() {
         : '班委派活后会出现在这里，完成的人点一下勾选就行。'
       : '新建一条给自己定个截止时间，别忘在脑后。';
 
-  /** 「已完成」折叠块：空态下也保留入口，否则完成最后一条后再也看不到历史 */
   const doneFold = (
     <>
       <CollapseRow
@@ -252,12 +227,7 @@ export function TodosPage() {
             <p className="min-w-0 flex-1 text-[12px] text-fg-muted">
               {errorMessage(doneQuery.error)}
             </p>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-11 sm:h-8"
-              onClick={() => void doneQuery.refetch()}
-            >
+            <Button variant="outline" size="sm" onClick={() => void doneQuery.refetch()}>
               重试
             </Button>
           </div>
@@ -288,56 +258,74 @@ export function TodosPage() {
   );
 
   return (
-    <div className="space-y-5">
-      {/* 构件 2 · PageStrip：左标题 + 右一行上下文（几条要处理） */}
-      <div className="flex min-h-10 items-end justify-between gap-2 border-b border-border pb-2">
-        <h1 className="text-[15px] font-semibold text-fg">待办</h1>
-        <span className="text-[11px] text-fg-subtle">
-          {effectiveScope === 'class' ? '全班共担' : nowCount > 0 ? `${nowCount} 条要处理` : '都清完了'}
-        </span>
-      </div>
+    <PageContainer maxWidth="narrow">
+      <PageHeader
+        title="待办"
+        description={
+          effectiveScope === 'class'
+            ? '班级协作任务与指派追踪'
+            : nowCount > 0
+              ? `当前有 ${nowCount} 条待办需要今天处理`
+              : '今天待办已全部清零'
+        }
+        actions={
+          <Button size="sm" leftIcon={<ListPlus className="size-3.5" />} onClick={openCreate}>
+            新建待办
+          </Button>
+        }
+      />
 
       {summaryQuery.data ? (
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-          {[
-            { key: 'mine-open', label: '我的待办', value: summaryQuery.data.mine.open, tone: 'text-fg' },
-            { key: 'mine-overdue', label: '我的逾期', value: summaryQuery.data.mine.overdue, tone: 'text-danger' },
-            { key: 'mine-done', label: '我的已完成', value: summaryQuery.data.mine.done, tone: 'text-fg-muted' },
-            { key: 'class-open', label: '班级待办', value: summaryQuery.data.class.open, tone: 'text-fg' },
-          ].map((item) => (
-            <div
-              key={item.key}
-              className="rounded-[10px] border border-border bg-surface-2/50 px-3 py-2"
-            >
-              <p className="text-[11px] text-fg-subtle">{item.label}</p>
-              <p className={`mt-0.5 text-[18px] font-semibold tabular-nums ${item.tone}`}>
-                {item.value}
-              </p>
-            </div>
-          ))}
-        </div>
+        <MetricStrip
+          columns={4}
+          items={[
+            {
+              key: 'mine-open',
+              label: '我的待办',
+              value: summaryQuery.data.mine.open,
+              active: effectiveScope === 'my',
+              onClick: canAssign ? () => switchScope('my') : undefined,
+            },
+            {
+              key: 'mine-overdue',
+              label: '我的逾期',
+              value: summaryQuery.data.mine.overdue,
+              tone: summaryQuery.data.mine.overdue > 0 ? 'danger' : 'neutral',
+            },
+            {
+              key: 'mine-done',
+              label: '我的已完成',
+              value: summaryQuery.data.mine.done,
+              tone: 'success',
+            },
+            {
+              key: 'class-open',
+              label: '班级待办',
+              value: summaryQuery.data.class.open,
+              tone: 'brand',
+              active: effectiveScope === 'class',
+              onClick: canAssign ? () => switchScope('class') : undefined,
+            },
+          ]}
+        />
       ) : null}
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        {canAssign ? (
-          <Segmented
-            className="w-40"
+      {canAssign ? (
+        <FilterBar
+          actions={
+            <span className="text-[12px] text-fg-muted">
+              {nowCount > 0 ? `今日+逾期 ${nowCount} 条` : '当前无紧迫项'}
+            </span>
+          }
+        >
+          <QuickPills
+            aria-label="待办范围切换"
             value={effectiveScope}
             onChange={(value) => switchScope(value as TodoScope)}
             options={TODO_SCOPE_TABS.map((item) => ({ value: item.value, label: item.label }))}
           />
-        ) : (
-          <span />
-        )}
-        <Button
-          variant="outline"
-          leftIcon={<ListPlus className="size-4" />}
-          className="h-11"
-          onClick={openCreate}
-        >
-          新建待办
-        </Button>
-      </div>
+        </FilterBar>
+      ) : null}
 
       {!classCode ? (
         <Card>
@@ -354,7 +342,6 @@ export function TodosPage() {
           <Button
             variant="outline"
             size="sm"
-            className="h-11"
             leftIcon={<RefreshCw className="size-3.5" />}
             onClick={() => void openQuery.refetch()}
           >
@@ -381,12 +368,7 @@ export function TodosPage() {
               title={emptyTitle}
               description={emptyDescription}
               action={
-                <Button
-                  size="sm"
-                  className="h-11"
-                  leftIcon={<ListPlus className="size-4" />}
-                  onClick={openCreate}
-                >
+                <Button size="sm" leftIcon={<ListPlus className="size-4" />} onClick={openCreate}>
                   新建待办
                 </Button>
               }
@@ -396,42 +378,39 @@ export function TodosPage() {
         </>
       ) : (
         <>
-          {/* 结论：一屏只回答「现在有几件事要处理」 */}
-          <section aria-label="要处理的数量">
+          <Card padding="sm" className="flex flex-wrap items-baseline justify-between gap-2">
             {nowCount > 0 ? (
-              <>
+              <div>
                 <p className="flex items-baseline gap-2">
                   <span
                     className={cn(
-                      'text-[40px] font-semibold leading-none tabular-nums',
+                      'text-[32px] font-semibold leading-none tabular-nums',
                       buckets.overdue.length > 0 ? 'text-danger' : 'text-fg',
                     )}
                   >
                     {nowCount}
                   </span>
-                  <span className="text-[13px] font-medium text-fg-muted">条要处理</span>
+                  <span className="text-[13px] font-medium text-fg-muted">条今日待处理</span>
                 </p>
                 {nextTodo ? (
-                  <p className="mt-2 line-clamp-1 text-[12px] text-fg-muted">
+                  <p className="mt-1.5 line-clamp-1 text-[12px] text-fg-muted">
                     最紧 · {nextTodo.title}
                     {focusHint ? ` · ${focusHint}` : ''}
                   </p>
                 ) : null}
-              </>
+              </div>
             ) : (
-              <>
-                <p className="text-[22px] font-medium leading-tight text-fg-muted">
-                  今天没有要做的
-                </p>
+              <div>
+                <p className="text-[16px] font-semibold text-fg">今天没有紧迫待办</p>
                 {nextTodo ? (
-                  <p className="mt-1.5 line-clamp-1 text-[12px] text-fg-muted">
+                  <p className="mt-1 line-clamp-1 text-[12px] text-fg-muted">
                     下一件 · {nextTodo.title}
                     {nextTodo.dueAt ? ` · ${formatDue(nextTodo.dueAt)}` : ''}
                   </p>
                 ) : null}
-              </>
+              </div>
             )}
-          </section>
+          </Card>
 
           {buckets.overdue.length > 0 ? (
             <TodoSection title="已逾期" count={buckets.overdue.length} tone="danger">
@@ -495,7 +474,6 @@ export function TodosPage() {
           <>
             <Button
               variant="outline"
-              className="h-11"
               disabled={cancelMutation.isPending}
               onClick={() => setDeleteTarget(null)}
             >
@@ -503,7 +481,6 @@ export function TodosPage() {
             </Button>
             <Button
               variant="danger"
-              className="h-11"
               loading={cancelMutation.isPending}
               leftIcon={<Trash2 className="size-4" />}
               onClick={() => deleteTarget && cancelMutation.mutate(deleteTarget)}
@@ -518,6 +495,6 @@ export function TodosPage() {
           {deleteTarget?.kind === 'class' ? ' 这是班级待办，全班都会看不到它。' : ''}
         </p>
       </Dialog>
-    </div>
+    </PageContainer>
   );
 }

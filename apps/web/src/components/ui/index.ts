@@ -50,3 +50,21 @@ export type { AvatarProps } from './avatar';
 
 export { Progress } from './progress';
 export type { ProgressProps } from './progress';
+
+export {
+  PageContainer,
+  FilterBar,
+  QuickPills,
+  MetricStrip,
+  SectionBlock,
+  InlineNotice,
+} from './page-kit';
+export type {
+  PageContainerProps,
+  FilterBarProps,
+  QuickPillOption,
+  QuickPillsProps,
+  MetricItem,
+  SectionBlockProps,
+  InlineNoticeProps,
+} from './page-kit';

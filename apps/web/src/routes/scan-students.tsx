@@ -11,17 +11,21 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PageHeader } from '@/components/PageHeader';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardHeader, CardTitle } from '@/components/ui/card';
-import { EmptyState } from '@/components/ui/empty-state';
-import { Field, Input } from '@/components/ui/input';
-import { Select } from '@/components/ui/select';
-import { Skeleton } from '@/components/ui/skeleton';
-import { useToast } from '@/components/ui/toast';
-import { errorMessage } from '@/lib/api';
-import { useAuth, useClassCode } from '@/lib/auth';
-import { cn } from '@/lib/cn';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Field,
+  InlineNotice,
+  Input,
+  PageContainer,
+  QuickPills,
+  SectionBlock,
+  Select,
+  Skeleton,
+  useToast,
+} from '@/components/ui';
 import { CameraScanner } from '@/features/checkin/CameraScanner';
 import type { CameraFailure } from '@/features/checkin/CameraScanner';
 import { checkinApi } from '@/features/checkin/api';
@@ -32,23 +36,11 @@ import { formatTimeOfDay } from '@/features/checkin/meta';
 import { parseQrPayload } from '@/features/checkin/qr';
 import { reverseCodeApi, reverseErrorCopy } from '@/features/checkin/reverseCode';
 import type { CheckinDirection } from '@/features/checkin/types';
+import { errorMessage } from '@/lib/api';
+import { useAuth, useClassCode } from '@/lib/auth';
 
-/**
- * 班委端「扫学生码」——拿手机绕场一周，挨个扫学生出示的「我的签到码」。
- *
- * 连续扫码是本页的核心：
- *  - **相机全程不断流**：`CameraScanner` 的 `active` 只在摄像头故障时才置 false，
- *    提交、toast、列表更新都不碰它，所以扫完一个人立刻能扫下一个；
- *  - **令牌去重 + 串行队列**：同一张码 zxing 每秒会回调很多次，靠「同一 token 3.5 秒
- *    冷却」压掉重复；不同码进队列串行提交，网络慢时也不会并发打爆接口、不会乱序；
- *  - **后端幂等**：重复扫到同一人返回 `duplicated: true`，按「已签到过」提示，不算失败。
- */
-
-/** 同一个 token 的最短重复提交间隔：够学生抬手离开，也够班委回头补扫 */
 const TOKEN_COOLDOWN_MS = 3_500;
-/** 队列上限：网络卡住时宁可丢弃识别结果，也不要堆出几十个提交 */
 const QUEUE_LIMIT = 8;
-/** 签到成功后合并刷新（连续扫码时每扫一个就刷一次明细会打爆接口） */
 const REFRESH_DEBOUNCE_MS = 1_500;
 
 interface QueueItem {
@@ -58,7 +50,6 @@ interface QueueItem {
 }
 
 interface ScannedRecord {
-  /** `学号|方向`：同一人签到/签退各占一行 */
   key: string;
   sno: string;
   name: string;
@@ -68,19 +59,11 @@ interface ScannedRecord {
   duplicated: boolean;
 }
 
-/**
- * 从 `?activityId=` 读预选活动。
- *
- * `<Link search={{ activityId }}>` 会按 JSON 序列化字符串，实际 URL 是
- * `?activityId=%22162%22`（带引号）。不还原的话预选匹配不上，
- * 班委从「反向扫码」点进来看到的是「请选择活动」，还得再选一次。
- */
 function readPresetActivityId(): string {
   if (typeof window === 'undefined') return '';
   const raw = new URLSearchParams(window.location.search).get('activityId');
   if (!raw) return '';
   const trimmed = raw.trim();
-  // 去掉 JSON 序列化留下的双引号
   if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
     try {
       const parsed: unknown = JSON.parse(trimmed);
@@ -96,16 +79,16 @@ function vibrate() {
   try {
     navigator.vibrate?.(24);
   } catch {
-    /* 桌面/不支持震动的浏览器忽略 */
+    /* ignore */
   }
 }
 
 const DIRECTION_OPTIONS: { value: CheckinDirection; label: string; hint: string }[] = [
-  { value: 'in', label: '签到', hint: '扫到就记为已签到' },
-  { value: 'out', label: '签退', hint: '扫到就记为已签退' },
+  { value: 'in', label: '签到', hint: '扫到即登记为已签到' },
+  { value: 'out', label: '签退', hint: '扫到即登记为已签退' },
 ];
 
-/** 受保护路由：扫学生码 `/scan-students`（班委） */
+/** 受保护路由：扫学生码 `/scan-students`（全端响应式重构版） */
 export function ScanStudentsPage() {
   const classCode = useClassCode();
   const { hasRole } = useAuth();
@@ -127,8 +110,6 @@ export function ScanStudentsPage() {
   const [lastError, setLastError] = useState<string | null>(null);
   const [pendingCount, setPendingCount] = useState(0);
 
-  /* ---------------------------------------------------------------- 活动列表 */
-
   const activitiesQuery = useQuery({
     queryKey: checkinKeys.list(classCode, 'open'),
     queryFn: () => checkinApi.listActivities({ classCode: classCode ?? undefined, status: 'open' }),
@@ -136,7 +117,6 @@ export function ScanStudentsPage() {
     staleTime: 15_000,
   });
 
-  /** 只留「进行中 + 开了签到」的活动（服务端已过滤，这里再兜一层防脏数据） */
   const activities = useMemo(
     () =>
       (activitiesQuery.data?.items ?? []).filter(
@@ -145,10 +125,6 @@ export function ScanStudentsPage() {
     [activitiesQuery.data],
   );
 
-  // 预选：URL 带进来的优先，其次列表第一个（班委进页面就能直接扫）。
-  // 预选的活动若已不在「进行中」（包括扫到一半被暂停/关闭、刷新后掉出列表），
-  // 必须回落，否则相机会继续把码提交给一个已经关闭的活动。
-  // 列表为空时同样要清掉旧 id，不能拿着 URL 里的旧值继续扫。
   useEffect(() => {
     if (!activitiesQuery.isSuccess) return;
     if (activities.length === 0) {
@@ -166,8 +142,6 @@ export function ScanStudentsPage() {
 
   const activity = activities.find((item) => item.id === activityId) ?? null;
 
-  /* ------------------------------------------------------------------ 定位 */
-
   const refreshGeo = useCallback(async () => {
     setLocating(true);
     const result = await locate();
@@ -181,12 +155,9 @@ export function ScanStudentsPage() {
     }
   }, []);
 
-  // 进页面取一次，之后整轮扫场复用（不必每个人扫一次都去点 GPS）
   useEffect(() => {
     void refreshGeo();
   }, [refreshGeo]);
-
-  /* -------------------------------------------------------------- 提交队列 */
 
   const activityIdRef = useRef(activityId);
   activityIdRef.current = activityId;
@@ -197,10 +168,8 @@ export function ScanStudentsPage() {
 
   const queueRef = useRef<QueueItem[]>([]);
   const drainingRef = useRef(false);
-  /** token → 最近一次提交时间（去重冷却） */
   const seenRef = useRef(new Map<string, number>());
 
-  // 切换活动后「本次已代签」与上次错误都属于旧活动，不能混在新活动下面
   useEffect(() => {
     setRecords([]);
     setLastError(null);
@@ -224,7 +193,6 @@ export function ScanStudentsPage() {
   const scanRef = useRef(scanMutation.mutateAsync);
   scanRef.current = scanMutation.mutateAsync;
 
-  /* 明细/列表的合并刷新：连扫时不至于每个人都触发一次全量重拉 */
   const flushTimerRef = useRef<number | null>(null);
   const dirtyIdsRef = useRef(new Set<string>());
 
@@ -260,7 +228,6 @@ export function ScanStudentsPage() {
         const action = item.direction === 'out' ? '签退' : '签到';
         const key = `${result.personSno}|${item.direction}`;
 
-        // 提交期间可能已经切了活动：旧活动的结果只刷新缓存，不写进当前列表
         if (activityIdRef.current === item.activityId) {
           setRecords((prev) => {
             const rest = prev.filter((row) => row.key !== key);
@@ -278,9 +245,15 @@ export function ScanStudentsPage() {
           setLastError(null);
         }
         if (result.duplicated) {
-          toast.info(`${result.displayName} 已${action}过`, `${result.statusLabel} · ${formatTimeOfDay(result.checkedAt)}`);
+          toast.info(
+            `${result.displayName} 已${action}过`,
+            `${result.statusLabel} · ${formatTimeOfDay(result.checkedAt)}`,
+          );
         } else {
-          toast.success(`${result.displayName} 已${action}`, `${result.statusLabel} · ${formatTimeOfDay(result.checkedAt)}`);
+          toast.success(
+            `${result.displayName} 已${action}`,
+            `${result.statusLabel} · ${formatTimeOfDay(result.checkedAt)}`,
+          );
         }
         vibrate();
         scheduleRefresh(item.activityId);
@@ -293,7 +266,6 @@ export function ScanStudentsPage() {
     [scheduleRefresh, toast],
   );
 
-  /** 串行消费队列：一次只有一个在提交，摄像头那边继续往里塞 */
   const drain = useCallback(async () => {
     if (drainingRef.current) return;
     drainingRef.current = true;
@@ -321,8 +293,6 @@ export function ScanStudentsPage() {
     [drain],
   );
 
-  /* -------------------------------------------------------------- 扫码入口 */
-
   const handleDetect = useCallback(
     (text: string) => {
       const parsed = parseQrPayload(text);
@@ -337,7 +307,6 @@ export function ScanStudentsPage() {
 
       const now = Date.now();
       const last = seenRef.current.get(token);
-      // 同一张码每秒会回很多次：冷却期内直接丢掉，不重复提交
       if (last && now - last < TOKEN_COOLDOWN_MS) return;
       if (seenRef.current.size > 80) seenRef.current.clear();
       seenRef.current.set(token, now);
@@ -365,15 +334,12 @@ export function ScanStudentsPage() {
     setManualToken('');
   }, [enqueue, manualToken, toast]);
 
-  /* ---------------------------------------------------------------- 渲染 */
-
-  // 只有当前选中的活动确实还在「进行中」列表里时才开相机
   const cameraActive = Boolean(activity) && !cameraFailure;
   const directionHint =
     DIRECTION_OPTIONS.find((item) => item.value === direction)?.hint ?? '';
 
   return (
-    <div className="space-y-4">
+    <PageContainer maxWidth="wide">
       <PageHeader
         title="扫学生码"
         breadcrumb={
@@ -382,12 +348,12 @@ export function ScanStudentsPage() {
             返回签到
           </Link>
         }
-        description="对着学生手机上的「我的签到码」扫一下即可代登记；扫完一个接着扫下一个，相机不会停。"
+        description="连续扫描学生「我的签到码」完成现场代签，相机持续取流不中断"
         actions={
           <Button
             variant="outline"
-            className="h-11 sm:h-9"
-            leftIcon={<RefreshCw className="size-4" />}
+            size="sm"
+            leftIcon={<RefreshCw className="size-3.5" />}
             loading={activitiesQuery.isFetching}
             onClick={() => void activitiesQuery.refetch()}
           >
@@ -397,12 +363,9 @@ export function ScanStudentsPage() {
       />
 
       {!isOfficer ? (
-        <div className="flex items-start gap-2 rounded-card border border-warning/40 bg-warning-soft px-3 py-2.5">
-          <CircleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
-          <p className="text-[12px] leading-relaxed text-fg">
-            扫学生码代签需要班委权限；当前身份提交会被服务端拒绝。
-          </p>
-        </div>
+        <InlineNotice tone="warning" title="权限提示">
+          扫学生码代签需要班委权限；当前身份提交会被服务端拒绝。
+        </InlineNotice>
       ) : null}
 
       {!classCode ? (
@@ -413,102 +376,75 @@ export function ScanStudentsPage() {
           />
         </Card>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-[1.15fr_1fr]">
-          <div className="space-y-3">
-            {/* ---------------------------- 活动 + 方向 ---------------------------- */}
-            <Card padding="sm" className="space-y-3">
-              <Field label="活动" htmlFor="scan-activity">
-                {activitiesQuery.isLoading ? (
-                  <Skeleton className="h-11 w-full rounded-[10px]" />
-                ) : activities.length === 0 ? (
-                  <p className="text-[12px] text-fg-muted">
-                    没有「进行中」且开启签到的活动。请先发布活动，或把活动状态改回进行中。
-                  </p>
-                ) : (
-                  <Select
-                    id="scan-activity"
-                    className="h-11"
-                    value={activityId}
-                    onChange={(event) => setActivityId(event.target.value)}
-                    placeholder="请选择活动"
-                    options={activities.map((item) => ({
-                      value: item.id,
-                      label: item.title,
-                    }))}
-                  />
-                )}
-              </Field>
-
-              <div>
-                <p className="mb-1.5 text-[13px] font-medium text-fg">登记方向</p>
-                <div
-                  role="group"
-                  aria-label="登记方向"
-                  className="grid grid-cols-2 gap-1 rounded-[10px] bg-surface-2 p-1"
-                >
-                  {DIRECTION_OPTIONS.map((option) => {
-                    const active = direction === option.value;
-                    return (
-                      <button
-                        key={option.value}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => setDirection(option.value)}
-                        className={cn(
-                          'min-h-[44px] rounded-[8px] text-[13px] font-medium transition-colors',
-                          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40',
-                          active
-                            ? 'bg-surface text-fg shadow-card'
-                            : 'text-fg-muted hover:text-fg',
-                        )}
-                      >
-                        {option.label}
-                      </button>
-                    );
-                  })}
-                </div>
-                <p className="mt-1.5 text-[11px] text-fg-subtle">{directionHint}</p>
-              </div>
-
-              {/* 定位：进页面取一次，整轮复用；失败不挡扫码（班委代签不受围栏约束） */}
-              <div className="flex items-start gap-2 rounded-[8px] bg-surface-2 px-2.5 py-2">
-                <MapPin className="mt-0.5 size-3.5 shrink-0 text-fg-subtle" aria-hidden />
-                <div className="min-w-0 flex-1">
-                  {point ? (
-                    <p className="text-[11px] leading-relaxed text-fg-muted">
-                      已获取位置（
-                      {point.accuracy > 0 ? `精度约 ±${Math.round(point.accuracy)} 米` : '精度未知'}
-                      ），整轮扫场均复用这次定位。
-                    </p>
-                  ) : geoFailure ? (
-                    <p className="text-[11px] leading-relaxed text-fg-muted">
-                      {geoFailure.title}：{geoFailure.message}（代签本身不强制定位，可继续扫）
+        <div className="grid gap-4 lg:grid-cols-[1.15fr_1fr] lg:items-start">
+          <div className="space-y-4">
+            <SectionBlock title="扫码配置" description="选择进行中的活动与登记方向">
+              <div className="space-y-3">
+                <Field label="当前活动" htmlFor="scan-activity">
+                  {activitiesQuery.isLoading ? (
+                    <Skeleton className="h-10 w-full rounded-[10px]" />
+                  ) : activities.length === 0 ? (
+                    <p className="text-[12.5px] text-fg-muted">
+                      没有「进行中」且开启签到的活动。请先发布活动，或把活动状态改回进行中。
                     </p>
                   ) : (
-                    <p className="text-[11px] leading-relaxed text-fg-muted">
-                      {locating ? '正在获取当前定位…' : '尚未获取定位'}
-                    </p>
+                    <Select
+                      id="scan-activity"
+                      value={activityId}
+                      onChange={(event) => setActivityId(event.target.value)}
+                      placeholder="请选择活动"
+                      options={activities.map((item) => ({
+                        value: item.id,
+                        label: item.title,
+                      }))}
+                    />
                   )}
-                </div>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="min-h-[44px] shrink-0 text-[11px] sm:min-h-[32px]"
-                  loading={locating}
-                  onClick={() => void refreshGeo()}
-                >
-                  重新定位
-                </Button>
-              </div>
-            </Card>
+                </Field>
 
-            {/* ------------------------------ 相机 ------------------------------ */}
-            <Card padding="sm" className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <p className="flex items-center gap-1.5 text-[13px] font-medium text-fg">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <QuickPills
+                    aria-label="登记方向"
+                    value={direction}
+                    onChange={setDirection}
+                    options={DIRECTION_OPTIONS.map((opt) => ({
+                      value: opt.value,
+                      label: opt.label,
+                    }))}
+                  />
+                  <span className="text-[11.5px] text-fg-subtle">{directionHint}</span>
+                </div>
+
+                <div className="flex items-start gap-2 rounded-[10px] bg-surface-2 px-3 py-2">
+                  <MapPin className="mt-0.5 size-3.5 shrink-0 text-fg-subtle" aria-hidden />
+                  <div className="min-w-0 flex-1 text-[11.5px] leading-relaxed text-fg-muted">
+                    {point
+                      ? `已获取位置（${point.accuracy > 0 ? `精度约 ±${Math.round(point.accuracy)} 米` : '精度未知'}），整轮扫场复用。`
+                      : geoFailure
+                        ? `${geoFailure.title}：${geoFailure.message}（代签不强制定位，可继续扫）`
+                        : locating
+                          ? '正在获取当前定位…'
+                          : '尚未获取定位'}
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    loading={locating}
+                    onClick={() => void refreshGeo()}
+                  >
+                    重新定位
+                  </Button>
+                </div>
+              </div>
+            </SectionBlock>
+
+            <SectionBlock
+              title={
+                <span className="inline-flex items-center gap-1.5">
                   <ScanLine className="size-4 text-brand" aria-hidden />
-                  连续扫码
-                </p>
+                  连续扫码取景器
+                </span>
+              }
+              actions={
                 <div className="flex items-center gap-1.5">
                   {pendingCount > 0 ? (
                     <Badge tone="warning" dot>
@@ -519,124 +455,123 @@ export function ScanStudentsPage() {
                     已成功 {records.length}
                   </Badge>
                 </div>
-              </div>
+              }
+            >
+              <div className="space-y-3">
+                <CameraScanner
+                  key={cameraKey}
+                  active={cameraActive}
+                  onDetect={handleDetect}
+                  onFailure={(failure) => {
+                    setCameraFailure(failure);
+                    setManualOpen(true);
+                  }}
+                />
 
-              <CameraScanner
-                key={cameraKey}
-                active={cameraActive}
-                onDetect={handleDetect}
-                onFailure={(failure) => {
-                  setCameraFailure(failure);
-                  setManualOpen(true);
-                }}
-              />
+                {cameraFailure ? (
+                  <InlineNotice
+                    tone="warning"
+                    action={
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setCameraFailure(null);
+                          setCameraKey((prev) => prev + 1);
+                        }}
+                      >
+                        重试摄像头
+                      </Button>
+                    }
+                  >
+                    {cameraFailure.message}
+                  </InlineNotice>
+                ) : !activityId ? (
+                  <p className="text-[12px] text-fg-subtle">选好活动后相机自动开启。</p>
+                ) : (
+                  <p className="text-[11.5px] leading-relaxed text-fg-subtle">
+                    扫到即入队提交，相机不中断；直接对准下一位同学的二维码即可。
+                  </p>
+                )}
 
-              {cameraFailure ? (
-                <div className="flex items-start gap-2 rounded-card border border-warning/40 bg-warning-soft px-3 py-2.5">
-                  <CircleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[12px] leading-relaxed text-fg">{cameraFailure.message}</p>
-                    <Button
-                      variant="link"
-                      size="sm"
-                      className="mt-1 h-auto text-[12px]"
-                      onClick={() => {
-                        setCameraFailure(null);
-                        setCameraKey((prev) => prev + 1);
-                      }}
-                    >
-                      重试摄像头
-                    </Button>
-                  </div>
-                </div>
-              ) : !activityId ? (
-                <p className="text-[12px] text-fg-subtle">选好活动后相机自动开启。</p>
-              ) : (
-                <p className="text-[11px] leading-relaxed text-fg-subtle">
-                  扫到即提交，不用等提示；提交时相机不会停，直接对准下一个人的码。
-                </p>
-              )}
-
-              {lastError ? (
-                <p className="flex items-center gap-1.5 rounded-[8px] bg-danger-soft px-2.5 py-1.5 text-[11px] text-danger">
-                  <CircleAlert className="size-3.5 shrink-0" aria-hidden />
-                  {lastError}
-                </p>
-              ) : null}
-
-              {/* 手动粘贴降级：相机不可用 / 码太糊时用；开着也不影响相机 */}
-              <div>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="min-h-[44px] w-full justify-start text-[12px]"
-                  leftIcon={<Keyboard className="size-3.5" />}
-                  onClick={() => setManualOpen((prev) => !prev)}
-                  aria-expanded={manualOpen}
-                >
-                  {manualOpen ? '收起手动输入' : '相机不可用？手动粘贴学生码'}
-                </Button>
-
-                {manualOpen ? (
-                  <div className="mt-1 space-y-2 rounded-card border border-border bg-surface-2/60 p-3">
-                    <Field label="学生码文本" hint="学生点「复制码文本给班委手输」后发给你的那串字符">
-                      <Input
-                        value={manualToken}
-                        onChange={(event) => setManualToken(event.target.value)}
-                        placeholder="粘贴学生码文本"
-                        autoComplete="off"
-                        spellCheck={false}
-                        className="h-11 font-mono"
-                      />
-                    </Field>
-                    <Button
-                      block
-                      size="lg"
-                      className="min-h-[44px]"
-                      leftIcon={<UserRoundCheck className="size-4" />}
-                      loading={scanMutation.isPending}
-                      onClick={submitManual}
-                    >
-                      提交并继续扫
-                    </Button>
-                  </div>
+                {lastError ? (
+                  <p className="flex items-center gap-1.5 rounded-[8px] bg-danger-soft px-2.5 py-1.5 text-[12px] text-danger">
+                    <CircleAlert className="size-3.5 shrink-0" aria-hidden />
+                    {lastError}
+                  </p>
                 ) : null}
-              </div>
-            </Card>
-          </div>
 
-          {/* ------------------------------ 已扫码 ------------------------------ */}
-          <div className="space-y-3">
-            <Card padding="none" className="overflow-hidden">
-              <CardHeader className="mb-0 items-center border-b border-border px-4 py-3">
-                <CardTitle className="flex items-center gap-1.5 text-[13px]">
-                  <UserRoundCheck className="size-4 text-fg-subtle" aria-hidden />
-                  本次已代签
-                </CardTitle>
-                <div className="flex items-center gap-1.5">
-                  <Badge tone="brand">{records.length} 人</Badge>
-                  {records.length > 0 ? (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="min-h-[44px] text-[12px] sm:min-h-[32px]"
-                      onClick={() => setRecords([])}
-                    >
-                      清空
-                    </Button>
+                <div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="w-full justify-start"
+                    leftIcon={<Keyboard className="size-3.5" />}
+                    onClick={() => setManualOpen((prev) => !prev)}
+                    aria-expanded={manualOpen}
+                  >
+                    {manualOpen ? '收起手动粘贴' : '相机不可用？手动粘贴学生码'}
+                  </Button>
+
+                  {manualOpen ? (
+                    <div className="mt-2 space-y-2 rounded-xl border border-border bg-surface-2/60 p-3">
+                      <Field
+                        label="学生码文本"
+                        hint="学生点「复制码文本给班委手输」后发给你的那串字符"
+                      >
+                        <Input
+                          value={manualToken}
+                          onChange={(event) => setManualToken(event.target.value)}
+                          placeholder="粘贴学生码文本"
+                          autoComplete="off"
+                          spellCheck={false}
+                          className="font-mono"
+                        />
+                      </Field>
+                      <Button
+                        block
+                        leftIcon={<UserRoundCheck className="size-4" />}
+                        loading={scanMutation.isPending}
+                        onClick={submitManual}
+                      >
+                        提交并继续扫
+                      </Button>
+                    </div>
                   ) : null}
                 </div>
-              </CardHeader>
+              </div>
+            </SectionBlock>
+          </div>
 
+          <div className="space-y-3">
+            <SectionBlock
+              title={
+                <span className="inline-flex items-center gap-1.5">
+                  <UserRoundCheck className="size-4 text-brand" aria-hidden />
+                  本次已代签
+                </span>
+              }
+              badge={<Badge tone="brand">{records.length} 人</Badge>}
+              actions={
+                records.length > 0 ? (
+                  <Button variant="ghost" size="sm" onClick={() => setRecords([])}>
+                    清空列表
+                  </Button>
+                ) : undefined
+              }
+              padded={false}
+            >
               {records.length === 0 ? (
-                <EmptyState
-                  size="sm"
-                  icon={<ScanLine className="size-4" />}
-                  title="还没有扫到码"
-                  description="扫到的同学会按时间倒序列在这里，姓名 + 时间 + 方式。"
-                />
+                <div className="p-4">
+                  <EmptyState
+                    size="sm"
+                    icon={<ScanLine className="size-4" />}
+                    title="还没有扫到码"
+                    description="扫到的同学会按时间倒序列在这里，包含姓名、时间与状态。"
+                  />
+                </div>
               ) : (
-                <ul className="divide-y divide-border">
+                <ul className="max-h-[65vh] divide-y divide-border overflow-y-auto">
                   {records.map((row) => (
                     <li key={row.key} className="flex items-center gap-2.5 px-4 py-2.5">
                       <span
@@ -662,17 +597,12 @@ export function ScanStudentsPage() {
                   ))}
                 </ul>
               )}
-            </Card>
+            </SectionBlock>
 
-            <p className="rounded-[8px] bg-surface-2 px-3 py-2 text-[11px] leading-relaxed text-fg-subtle">
-              {activity ? (
-                <>
-                  当前活动「{activity.title}」· 学生码 30 秒一换；重复扫同一个人不会重复计，
-                  会提示「已签到过」。
-                </>
-              ) : (
-                '学生码 30 秒一换，扫到过期码时让学生刷新「我的签到码」再扫。'
-              )}
+            <p className="rounded-[10px] bg-surface-2 px-3 py-2 text-[11.5px] leading-relaxed text-fg-subtle">
+              {activity
+                ? `当前活动「${activity.title}」· 学生码 30 秒一换；重复扫同一人自动幂等去重，不会重复计分。`
+                : '学生码 30 秒一换，扫到过期码时让学生刷新「我的签到码」再扫。'}
             </p>
 
             {activitiesQuery.isError ? (
@@ -689,6 +619,6 @@ export function ScanStudentsPage() {
           </div>
         </div>
       )}
-    </div>
+    </PageContainer>
   );
 }

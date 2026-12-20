@@ -12,14 +12,24 @@ import org.json.JSONObject
  * 用系统 `DownloadManager` 而不是自己写流：
  *   · 断网自动重试、通知栏进度、点通知直接打开，都是白送的
  *   · 落到公共「下载」目录，用户能在文件管理器里找到
- *     （自己写流很容易进 App 私有目录，用户下了却"找不到文件"——这是最常见的差评来源）
  */
 object Downloader {
 
     fun enqueue(context: Context, url: String, name: String, reqId: String) {
-        val safeName = sanitize(name.ifBlank { url.substringAfterLast('/').substringBefore('?') })
+        val trimmed = url.trim()
+        val parsed = runCatching { Uri.parse(trimmed) }.getOrNull()
+        val scheme = parsed?.scheme?.lowercase()
+        val safeName = sanitize(name.ifBlank { trimmed.substringAfterLast('/').substringBefore('?') })
+
+        // 仅允许 http/https 协议，阻断 file://、content://、javascript: 等非法下载源
+        if (parsed == null || (scheme != "http" && scheme != "https")) {
+            WorkerLog.add(context, "download 拒绝非法协议 scheme=$scheme")
+            emit(context, reqId, false, safeName, "unsupported_scheme")
+            return
+        }
+
         try {
-            val request = DownloadManager.Request(Uri.parse(url)).apply {
+            val request = DownloadManager.Request(parsed).apply {
                 setTitle(safeName)
                 setDescription("ClassPlus 下载")
                 setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
@@ -51,17 +61,20 @@ object Downloader {
         }
     }
 
-    /** 去掉路径分隔符与 .. —— 系统下载器会把它们当成目录层级 */
+    /** 去掉路径分隔符、控制字符与 .. —— 系统下载器会把它们当成目录层级 */
     private fun sanitize(raw: String): String =
-        raw.replace('/', '_').replace('\\', '_').replace("..", "_").take(120)
+        raw.replace(Regex("[\\r\\n\\t/\\\\]+"), "_")
+            .replace("..", "_")
+            .trim()
+            .take(120)
             .ifBlank { "classplus-download" }
 
     private fun guessMime(name: String): String = when {
-        name.endsWith(".xlsx") -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        name.endsWith(".pdf") -> "application/pdf"
-        name.endsWith(".docx") -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-        name.endsWith(".zip") -> "application/zip"
-        name.endsWith(".apk") -> "application/vnd.android.package-archive"
+        name.endsWith(".xlsx", ignoreCase = true) -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        name.endsWith(".pdf", ignoreCase = true) -> "application/pdf"
+        name.endsWith(".docx", ignoreCase = true) -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        name.endsWith(".zip", ignoreCase = true) -> "application/zip"
+        name.endsWith(".apk", ignoreCase = true) -> "application/vnd.android.package-archive"
         else -> "application/octet-stream"
     }
 }

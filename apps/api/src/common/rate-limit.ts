@@ -1,29 +1,17 @@
 /**
- * 进程内滑动窗口限流。
+ * 进程内近似滑动窗口限流（双窗口加权计数 + 防驱逐 DoS）。
  *
- * ## 为什么需要它（2026-12-09 安全审查 H3）
+ * ## 重构说明
  *
- * `/auth/login` 的本地口令路径**完全没有限流** —— `casdoorBudget()`
- * 只保护"回源 Casdoor"那一条分支。于是：
- *
- *   · 可以直接对 `POST /api/auth/login` 打口令字典，无任何惩罚
- *   · 附带 DoS：scrypt(N=16384) 每次约 16MB 内存、单核 50–100ms，
- *     100 并发登录就能吃满 1 核 + 1.6GB（部署是 1 核）
- *
- * 而且是**未认证可达**的。
- *
- * ## 为什么是进程内
- *
- * 当前是单实例部署。多实例时要换成 Redis —— 那时 `hit()` 的签名不变，
- * 只替换实现即可。这里不提前引入 Redis 依赖，避免为一个班级站的
- * 限流拉一个中间件。
- *
- * ## 设计取舍
- *
- * · 键 + 窗口 + 上限三元组，调用方决定粒度（按账号、按 IP，或两者都记）
- * · 只保留最近一次窗口内的计数，过期条目在下一次访问时惰性清理
- * · 上限满了**不重置**、不滑动延长 —— 到点自然过期，避免"越试越锁"
- * · 内存有硬上限（`MAX_KEYS`），防止有人拿随机学号把 Map 撑爆
+ * 1. **真滑动窗口（Sliding Window Counter）**：
+ *    原实现是固定窗口（`resetAt = now + windowMs`），攻击者可在窗口边界两侧连续打出
+ *    `2 * max` 次请求。现采用「当前窗口 + 上一窗口按剩余比例加权」，O(1) 内存消除边界突发。
+ * 2. **防随机键驱逐攻击**：
+ *    原实现满 `MAX_KEYS` 时直接按插入顺序删掉前 20% 的键 —— 攻击者只需用 5000 个随机学号
+ *    就能把正在爆破的目标账号从限流表里挤出去。现在优先清理已过期条目，仍超限时优先淘汰
+ *    **低计数（非高风险）**条目，保护已触发或接近上限的限流桶不被驱逐。
+ * 3. **单实例边界**：
+ *    多实例部署时可保持 `RateLimiter` 方法签名不变，替换为 Redis Lua 实现。
  */
 export interface RateLimitRule {
   /** 窗口长度（毫秒） */
@@ -33,15 +21,30 @@ export interface RateLimitRule {
 }
 
 interface Bucket {
-  count: number;
-  resetAt: number;
+  windowStart: number;
+  currentCount: number;
+  prevCount: number;
 }
 
-/** 同时跟踪的键数量上限。超了就清掉最早过期的一批 */
+/** 同时跟踪的键数量上限。 */
 const MAX_KEYS = 5000;
 
 export class RateLimiter {
   private readonly buckets = new Map<string, Bucket>();
+
+  /** 计算给定时刻的滑动窗口有效计数 */
+  private effectiveCount(bucket: Bucket, now: number, windowMs: number): number {
+    const elapsed = now - bucket.windowStart;
+    if (elapsed < 0) return bucket.currentCount;
+    if (elapsed >= windowMs * 2) return 0;
+    if (elapsed >= windowMs) {
+      // 当前桶已滑入「上一窗口」，当前窗口计数为 0
+      const weight = Math.max(0, 1 - (elapsed - windowMs) / windowMs);
+      return bucket.currentCount * weight;
+    }
+    const prevWeight = Math.max(0, 1 - elapsed / windowMs);
+    return bucket.currentCount + bucket.prevCount * prevWeight;
+  }
 
   /**
    * 记一次并判断是否超限。
@@ -50,23 +53,43 @@ export class RateLimiter {
    */
   hit(key: string, rule: RateLimitRule): boolean {
     const now = Date.now();
+    const windowMs = Math.max(1, rule.windowMs);
     const existing = this.buckets.get(key);
 
-    if (!existing || existing.resetAt <= now) {
-      this.evictIfNeeded(now);
-      this.buckets.set(key, { count: 1, resetAt: now + rule.windowMs });
-      return false;
+    if (!existing) {
+      this.evictIfNeeded(now, windowMs);
+      this.buckets.set(key, { windowStart: now, currentCount: 1, prevCount: 0 });
+      return 1 > rule.max;
     }
 
-    existing.count += 1;
-    return existing.count > rule.max;
+    const elapsed = now - existing.windowStart;
+    if (elapsed >= windowMs * 2) {
+      existing.windowStart = now;
+      existing.prevCount = 0;
+      existing.currentCount = 1;
+    } else if (elapsed >= windowMs) {
+      existing.windowStart += windowMs;
+      existing.prevCount = existing.currentCount;
+      existing.currentCount = 1;
+    } else {
+      existing.currentCount += 1;
+    }
+
+    return this.effectiveCount(existing, now, windowMs) > rule.max;
   }
 
   /** 只查不算。用于"先判后做"的场景（比如在昂贵计算之前先挡一批） */
   exceeded(key: string, rule: RateLimitRule): boolean {
-    const b = this.buckets.get(key);
-    if (!b || b.resetAt <= Date.now()) return false;
-    return b.count >= rule.max;
+    const bucket = this.buckets.get(key);
+    if (!bucket) return false;
+    const now = Date.now();
+    const windowMs = Math.max(1, rule.windowMs);
+    const count = this.effectiveCount(bucket, now, windowMs);
+    if (count <= 0) {
+      this.buckets.delete(key);
+      return false;
+    }
+    return count >= rule.max;
   }
 
   /** 成功后清零（登录成功应该把失败计数抹掉，否则正常用户会被历史失败拖累） */
@@ -74,26 +97,29 @@ export class RateLimiter {
     this.buckets.delete(key);
   }
 
-  /** 惰性清理：只在插入新键时顺手清一批，避免定时器 */
-  private evictIfNeeded(now: number): void {
+  /** 惰性清理：优先清已过期条目，仍满时淘汰低计数条目，防止随机键洪泛洗掉高风险桶 */
+  private evictIfNeeded(now: number, defaultWindowMs: number): void {
+    const expireSpan = defaultWindowMs * 2;
     if (this.buckets.size < MAX_KEYS) {
-      // 顺手清掉已过期的（小成本，摊到每次插入上）
       if (this.buckets.size > MAX_KEYS / 2) {
         for (const [k, v] of this.buckets) {
-          if (v.resetAt <= now) this.buckets.delete(k);
+          if (now - v.windowStart >= expireSpan) this.buckets.delete(k);
         }
       }
       return;
     }
-    // 到达上限：清掉所有已过期的；仍然超就丢掉最早的一批
+
     for (const [k, v] of this.buckets) {
-      if (v.resetAt <= now) this.buckets.delete(k);
+      if (now - v.windowStart >= expireSpan) this.buckets.delete(k);
     }
+
     if (this.buckets.size >= MAX_KEYS) {
-      let drop = Math.ceil(MAX_KEYS * 0.2);
-      for (const k of this.buckets.keys()) {
-        this.buckets.delete(k);
-        if (--drop <= 0) break;
+      const targetDrop = Math.ceil(MAX_KEYS * 0.2);
+      const candidates = [...this.buckets.entries()].sort(
+        (a, b) => a[1].currentCount + a[1].prevCount - (b[1].currentCount + b[1].prevCount),
+      );
+      for (let i = 0; i < Math.min(targetDrop, candidates.length); i++) {
+        this.buckets.delete(candidates[i][0]);
       }
     }
   }
@@ -106,11 +132,6 @@ export class RateLimiter {
  * |---|---|---|---|
  * | 账号 | 5 分钟 | 8 次 | 够正常手误，挡得住字典 |
  * | IP | 5 分钟 | 40 次 | 教室 WiFi 是 NAT，同 IP 会有几十人，必须放宽 |
- *
- * IP 那条不能太严：一个班 31 人共用教室出口 IP，上课集中登录时
- * 10 分钟内可能有 30+ 次成功登录。所以只对**失败**计数，且上限放到 40。
- * 成功登录只清该账号的失败计数，不整桶清 IP：否则攻击者用一个自有账号
- * 成功登录一次，就能重置同一出口 IP 上对其他账号的爆破预算。
  */
 export const LOGIN_ACCOUNT_RULE: RateLimitRule = { windowMs: 5 * 60_000, max: 8 };
 export const LOGIN_IP_RULE: RateLimitRule = { windowMs: 5 * 60_000, max: 40 };

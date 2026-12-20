@@ -9,7 +9,9 @@ import android.net.Uri
 import android.os.Environment
 import android.widget.Toast
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.launch
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicBoolean
 import java.io.File
 
 /**
@@ -36,6 +38,7 @@ object UpdateChecker {
     private const val PREFS = "cp_app"
     private const val KEY_LAST_CHECK = "update_last_check"
     private const val CHECK_EVERY_MS = 6 * 3600_000L // 6 小时
+    private val checking = AtomicBoolean(false)
 
     /**
      * 静默检查（启动时调）。
@@ -56,65 +59,44 @@ object UpdateChecker {
             .putLong(KEY_LAST_CHECK, System.currentTimeMillis()).apply()
     }
 
-    /** 主动检查（设置页按钮/桥调用） */
+    /** 主动检查（设置页按钮/桥调用），带并发防重入与结构化协程 */
     fun check(context: Context, manual: Boolean) {
-        Thread {
+        if (!checking.compareAndSet(false, true)) {
+            if (manual) toast(context, "正在检查更新，请稍候")
+            return
+        }
+        val appCtx = context.applicationContext
+        AppScope.io.launch {
             try {
-                val current = AppInfo.versionCode(context)
-                /**
-                 * ⚠️ 必须用 `publicGet`，不能用 `getJson`。
-                 *
-                 * `/api/app/release/latest` 是 `@Public()` 端点，不需要 token。
-                 * 而 `getJson` 会先要求原生会话 —— 会话还没建立（首次登录前、
-                 * 或网页还没调用 adoptSession）时直接返回 null，
-                 * 结果就是**永远"检查更新失败"**，连手动点都失败。
-                 *
-                 * 这是 2026-12-08 实际踩到的：用户点「检查更新」看到
-                 * "检查更新失败，请稍后再试"，而接口本身完全正常。
-                 */
-                val json = kotlinx.coroutines.runBlocking {
-                    ApiClient.publicGet(
-                        "/api/app/release/latest?platform=android&versionCode=$current" +
-                            "&deviceId=${AppInfo.deviceId(context)}",
-                        context,
-                    )
-                }
+                val current = AppInfo.versionCode(appCtx)
+                val json = ApiClient.publicGet(
+                    "/api/app/release/latest?platform=android&versionCode=$current" +
+                        "&deviceId=${AppInfo.deviceId(appCtx)}",
+                    appCtx,
+                )
                 if (json == null) {
-                    if (manual) toast(context, "检查更新失败，请稍后再试")
-                    return@Thread
+                    if (manual) toast(appCtx, "检查更新失败，请稍后再试")
+                    return@launch
                 }
-                // 请求成功（无论有没有新版本）就记一次，否则“已是最新”的用户
-                // 每次冷启动都会重新打接口，静默检查的 6 小时节流形同虚设。
-                markChecked(context)
+                markChecked(appCtx)
                 val available = json.optBoolean("available", false)
                 val mustUpdate = json.optBoolean("mustUpdate", false)
                 val latest = json.optJSONObject("latest")
 
                 if (!available || latest == null) {
-                    if (manual) toast(context, "已是最新版本")
-                    return@Thread
+                    if (manual) toast(appCtx, "已是最新版本")
+                    return@launch
                 }
                 val versionName = latest.optString("versionName")
                 val changelog = latest.optString("changelog")
-
-                /**
-                 * **只要有更新就提示**，不再要求 `manual || mustUpdate`。
-                 *
-                 * 原来的写法是 `if (manual || mustUpdate) promptInstall(...)`：
-                 * 启动时是静默检查（manual=false），而普通发版 mustUpdate=false
-                 * —— 两个条件都不成立，于是**发了新版本却永远没有任何提示**。
-                 * 这是自更新功能最典型的"看着有、实际没有"。
-                 *
-                 * 静默检查与手动检查的差别只体现在"怎么提示"，不是"提不提示"：
-                 *   · 手动 → Toast（用户正看着屏幕，立刻回应）
-                 *   · 静默 → 通知（用户可能在忙，稍后看）
-                 */
-                promptInstall(context, latest, versionName, changelog, mustUpdate, manual)
+                promptInstall(appCtx, latest, versionName, changelog, mustUpdate, manual)
             } catch (e: Exception) {
-                WorkerLog.add(context, "update: 检查异常 ${e.message}")
-                if (manual) toast(context, "检查更新失败")
+                WorkerLog.add(appCtx, "update: 检查异常 ${e.message}")
+                if (manual) toast(appCtx, "检查更新失败")
+            } finally {
+                checking.set(false)
             }
-        }.start()
+        }
     }
 
     /**
@@ -168,8 +150,11 @@ object UpdateChecker {
          * 才发现装不上。
          */
         if (!canInstallPackages(context)) {
-            requestInstallPermission(context)
-            toast(context, "请允许安装应用后重试")
+            // 静默检查阶段绝不强行抢占前台跳系统设置页；仅在用户主动点检查时引导授权
+            if (manual) {
+                requestInstallPermission(context)
+                toast(context, "请允许安装应用后重试")
+            }
             return
         }
 

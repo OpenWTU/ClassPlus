@@ -18,6 +18,7 @@ import { RealtimePublisher } from './realtime.publisher';
 
 /** 挂在每个连接上的会话信息 */
 interface ClientSession {
+  personId: string;
   sno: string;
   name: string;
   /** 这个人能收到哪些班的事件 */
@@ -28,35 +29,23 @@ interface ClientSession {
 
 const SESSIONS = new WeakMap<WebSocket, ClientSession>();
 
-/** ws 层探活：超过这个时间没回 pong 就断开（客户端 25s 一次 ping，留一倍余量） */
+/** ws 层探活：超过这个时间没回 pong/ping 就断开 */
 const HEARTBEAT_MS = 60_000;
+/** 单用户最大并发 WS 连接数，防恶意脚本耗尽连接与内存 */
+const MAX_CONNECTIONS_PER_USER = 10;
+/** 延迟鉴权（首帧 hello 带 token）等待超时 */
+const HELLO_AUTH_TIMEOUT_MS = 5_000;
 
 /**
  * 实时通道网关（v1 协议）。
  *
- * ```
- * wss://<host>/ws?token=<accessToken>[&resumeFrom=<seq>]
- * ```
- *
- * ## 与旧版的差别（这次重构的核心）
- *
- * | 项 | 旧 | 新 |
- * |---|---|---|
- * | 协议版本 | 无 | `v: 1` |
- * | 序号 | 无 | 全局单调 `seq`（按班分桶缓冲），重连可 `resumeFrom` 补发 |
- * | 事件名 | `type` 兼作业务名 | `type`（传输）+ `kind`（业务）分开 |
- * | 心跳 | 只有 ws 层 ping | ws ping **+** 应用层 `ping/pong`（Web 拿不到 ws 控制帧） |
- * | 旧客户端 | — | **不再兼容**：协议 v0 的帧已删除（客户端最低版本闸门兜底） |
- *
- * ## 鉴权为什么走 query
- *
- * 浏览器 WebSocket 握手不能自定义头，query 是唯一两端通用的方式。
- * 新协议允许在首帧 `hello` 里再带 token（将来可以彻底去掉 query 传参）。
- *
- * ## 断线由客户端负责
- *
- * 服务端不做重连策略。客户端按指数退避（1s→30s）重连，并带上
- * `resumeFrom`；不在窗口内的（>5 分钟）由客户端自己全量拉一次。
+ * ## 安全加固要点（本次重构）
+ * 1. 与 `JwtAuthGuard` 严格对齐：固定 `algorithms: ['HS256']` 与 `issuer: 'classplus'`，
+ *    校验 `sub` / `aid` 为正整数，并核验 `isAccessAccountValid(personId, accountId)`，
+ *    杜绝已停用/改绑账号凭未过期 token 继续窃听实时事件。
+ * 2. 错误消息脱敏：`context_failed` 不再把内部异常原文吐给未认证客户端。
+ * 3. 支持首帧 `hello` 鉴权（兼容旧 query `?token=`），减少 token 暴露在反代日志中的风险。
+ * 4. 应用层 `ping` 同步刷新 `isAlive`，并限制单用户最大并发连接数（防资源耗尽）。
  */
 @Injectable()
 @WebSocketGateway({ path: '/ws' })
@@ -65,6 +54,7 @@ export class RealtimeGateway
 {
   private readonly log = new Logger(RealtimeGateway.name);
   private readonly clients = new Set<WebSocket>();
+  private readonly userClients = new Map<string, Set<WebSocket>>();
   private heartbeat: NodeJS.Timeout | null = null;
 
   constructor(
@@ -74,7 +64,6 @@ export class RealtimeGateway
   ) {}
 
   afterInit(): void {
-    // 把广播能力交给业务侧，避免它们直接依赖网关
     this.publisher.attach((event) => this.broadcast(event));
 
     this.heartbeat = setInterval(() => {
@@ -106,18 +95,10 @@ export class RealtimeGateway
       }
     }
     this.clients.clear();
+    this.userClients.clear();
   }
 
-  /**
-   * 握手后立刻鉴权；失败**不抛异常**，发 `auth.failed` 再关闭。
-   * 抛异常在 ws 适配器里会变成难读的 500，客户端也拿不到原因。
-   */
   async handleConnection(client: WebSocket, req: IncomingMessage): Promise<void> {
-    /*
-      总闸：`WS_ENABLED=false` 时直接拒连。
-      用 4003（"服务不可用"语义）而不是 4001：4001 会让客户端以为是鉴权问题
-      并停止重连，而这里它应该退回轮询、稍后再试。
-    */
     if (process.env.WS_ENABLED === 'false') {
       try {
         client.close(4003, 'ws_disabled');
@@ -128,28 +109,100 @@ export class RealtimeGateway
     }
 
     const url = new URL(req.url ?? '/', 'http://localhost');
-    const token = url.searchParams.get('token') ?? '';
-    /** 旧客户端不认识 resumeFrom，忽略即可 */
+    const queryToken = (url.searchParams.get('token') ?? '').trim();
     const resumeFrom = Number(url.searchParams.get('resumeFrom') ?? '0') || 0;
 
-    if (!token) {
-      this.reject(client, 'no_token', '缺少 token');
+    if (queryToken) {
+      await this.authenticateAndAttach(client, queryToken, resumeFrom);
       return;
     }
 
-    let sub: string;
+    // 未在 query 携带 token 时，允许客户端在 5 秒内通过首帧 hello 携带 token 完成鉴权
+    let authDone = false;
+    const authTimer = setTimeout(() => {
+      if (!authDone) this.reject(client, 'no_token', '缺少 token');
+    }, HELLO_AUTH_TIMEOUT_MS);
+    authTimer.unref?.();
+
+    const onFirstMessage = (raw: unknown) => {
+      if (authDone) return;
+      const frame = this.parseFrame(raw);
+      if (!frame || frame.type !== 'hello' || typeof frame.token !== 'string' || !frame.token.trim()) {
+        authDone = true;
+        clearTimeout(authTimer);
+        client.off('message', onFirstMessage);
+        this.reject(client, 'no_token', '缺少 token');
+        return;
+      }
+      authDone = true;
+      clearTimeout(authTimer);
+      client.off('message', onFirstMessage);
+      const after = Number(frame.resumeFrom ?? resumeFrom) || 0;
+      void this.authenticateAndAttach(client, frame.token.trim(), after);
+    };
+
+    client.on('message', onFirstMessage);
+    client.once('close', () => {
+      authDone = true;
+      clearTimeout(authTimer);
+      client.off('message', onFirstMessage);
+    });
+  }
+
+  handleDisconnect(client: WebSocket): void {
+    this.clients.delete(client);
+    const session = SESSIONS.get(client);
+    if (session) {
+      const bucket = this.userClients.get(session.personId);
+      if (bucket) {
+        bucket.delete(client);
+        if (bucket.size === 0) this.userClients.delete(session.personId);
+      }
+    }
+  }
+
+  private async authenticateAndAttach(
+    client: WebSocket,
+    token: string,
+    resumeFrom: number,
+  ): Promise<void> {
+    let payload: { sub?: string; aid?: string };
     try {
-      const payload = await this.jwt.verifyAsync<{ sub: string }>(token);
-      sub = payload.sub;
+      payload = await this.jwt.verifyAsync<{ sub?: string; aid?: string }>(token, {
+        algorithms: ['HS256'],
+        issuer: 'classplus',
+      });
     } catch {
       this.reject(client, 'bad_token', '登录状态无效');
+      return;
+    }
+
+    let personId: bigint;
+    let accountId: bigint;
+    try {
+      personId = BigInt(payload.sub ?? '');
+      accountId = BigInt(payload.aid ?? '');
+      if (personId <= 0n || accountId <= 0n) throw new Error('non-positive');
+    } catch {
+      this.reject(client, 'bad_token', '登录状态无效');
+      return;
+    }
+
+    try {
+      if (!(await this.auth.isAccessAccountValid(personId, accountId))) {
+        this.reject(client, 'bad_token', '登录状态无效');
+        return;
+      }
+    } catch (e) {
+      this.log.warn(`ws account check failed: ${(e as Error).message}`);
+      this.reject(client, 'context_failed', '会话校验失败');
       return;
     }
 
     let classCodes: Set<string>;
     let name: string;
     try {
-      const ctx = await this.auth.buildContext(BigInt(sub));
+      const ctx = await this.auth.buildContext(personId);
       if (ctx.user.status === 'left' || ctx.user.status === 'suspended') {
         this.reject(client, 'inactive', '账号已停用');
         return;
@@ -157,18 +210,35 @@ export class RealtimeGateway
       name = ctx.user.name;
       classCodes = new Set(ctx.workspaces.map((w) => w.code).filter(Boolean));
     } catch (e) {
-      this.reject(client, 'context_failed', (e as Error).message);
+      this.log.warn(`ws context build failed for person=${personId}: ${(e as Error).message}`);
+      this.reject(client, 'context_failed', '会话加载失败');
       return;
     }
 
-    /*
-      鉴权期间客户端可能已经断开。Nest 的 handleDisconnect 那时还没把这连接
-      放进 clients（我们尚未 add），close 事件已经错过；继续往下执行会把一个
-      已关闭的 socket 永久留在 clients 里。握手结束前再确认一次状态。
-    */
     if (client.readyState !== 1) return;
 
-    SESSIONS.set(client, { sno: `sub:${sub}`, name, classCodes, ready: true });
+    const personKey = String(personId);
+    let bucket = this.userClients.get(personKey);
+    if (!bucket) {
+      bucket = new Set();
+      this.userClients.set(personKey, bucket);
+    }
+    if (bucket.size >= MAX_CONNECTIONS_PER_USER) {
+      // 淘汰最早一条连接，避免多标签/异常重连把正常用户永久挡在外面
+      const oldest = bucket.values().next().value as WebSocket | undefined;
+      if (oldest) {
+        bucket.delete(oldest);
+        this.clients.delete(oldest);
+        try {
+          oldest.close(4008, 'too_many_connections');
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    bucket.add(client);
+
+    SESSIONS.set(client, { personId: personKey, sno: `sub:${personKey}`, name, classCodes, ready: true });
     this.clients.add(client);
 
     const ws2 = client as WebSocket & { isAlive?: boolean };
@@ -177,36 +247,34 @@ export class RealtimeGateway
       ws2.isAlive = true;
     });
 
-    /* 应用层帧：心跳应答 + 可选 hello（带 token / resumeFrom 的重连语义） */
     client.on('message', (raw: unknown) => {
       this.onClientFrame(client, raw, classCodes);
     });
 
     this.log.debug(`连接建立：${name}（${classCodes.size} 个班）`);
 
-    /*
-      先补发，再发 ready：客户端按序处理即可，
-      不会出现"ready 说 seq=130，却先收到 128、129"的错位。
-    */
     this.replay(client, classCodes, resumeFrom);
     this.sendReady(client, classCodes);
   }
 
-  handleDisconnect(client: WebSocket): void {
-    this.clients.delete(client);
-  }
-
   /* ------------------------------------------------------------ 客户端帧 */
 
-  private onClientFrame(client: WebSocket, raw: unknown, classCodes: Set<string>): void {
-    let frame: RealtimeClientFrame | null = null;
+  private parseFrame(raw: unknown): (RealtimeClientFrame & { token?: string }) | null {
     try {
       const text = typeof raw === 'string' ? raw : String(raw);
-      frame = JSON.parse(text) as RealtimeClientFrame;
+      const parsed = JSON.parse(text) as RealtimeClientFrame & { token?: string };
+      return parsed && typeof parsed === 'object' ? parsed : null;
     } catch {
-      return; // 非法帧直接忽略，绝不因此断连接
+      return null;
     }
-    if (!frame || typeof frame !== 'object') return;
+  }
+
+  private onClientFrame(client: WebSocket, raw: unknown, classCodes: Set<string>): void {
+    const frame = this.parseFrame(raw);
+    if (!frame) return;
+
+    const ws2 = client as WebSocket & { isAlive?: boolean };
+    ws2.isAlive = true;
 
     if (frame.type === 'ping') {
       this.send(client, {
@@ -218,10 +286,6 @@ export class RealtimeGateway
     }
 
     if (frame.type === 'hello') {
-      /*
-        hello 主要用于重连：客户端可能在握手时不知道 resumeFrom
-        （比如刷新页面前才记下 seq），所以在首帧里补一次。
-      */
       const after = Number(frame.resumeFrom ?? 0) || 0;
       if (after > 0) {
         this.replay(client, classCodes, after);
@@ -232,14 +296,8 @@ export class RealtimeGateway
 
   /* ------------------------------------------------------------ 下行 */
 
-  /** 补发漏掉的事件：按班取桶后必须再按全局 seq 合并排序 */
   private replay(client: WebSocket, classCodes: Set<string>, after: number): void {
     if (!after) return;
-    /*
-      客户端只有一个全局游标并丢弃 seq <= 已见最大值的事件。若按班级顺序直接
-      发送，B 班 102 会先于 A 班 101 到达，101 随即被客户端当成重复丢掉。
-      因此先收集所有目标班的事件，再按全局 seq 升序补发。
-    */
     const events = [...classCodes]
       .flatMap((code) => this.publisher.since(code, after))
       .sort((a, b) => a.seq - b.seq);
@@ -249,7 +307,6 @@ export class RealtimeGateway
   }
 
   private sendReady(client: WebSocket, classCodes: Set<string>): void {
-    /* 多班时取最大 seq：客户端只要"至少看到这个数"即可，无需按班维护游标 */
     let seq = 0;
     for (const code of classCodes) seq = Math.max(seq, this.publisher.seq(code));
     this.send(client, {
@@ -260,7 +317,6 @@ export class RealtimeGateway
     });
   }
 
-  /** 推给某个班的所有在线连接，返回实际送达数 */
   private broadcast(event: BufferedRealtimeEvent): number {
     let sent = 0;
     for (const ws of this.clients) {
@@ -285,7 +341,6 @@ export class RealtimeGateway
   }
 
   private send(client: WebSocket, payload: unknown): boolean {
-    // readyState 1 === OPEN
     if (client.readyState !== 1) return false;
     try {
       client.send(JSON.stringify(payload));

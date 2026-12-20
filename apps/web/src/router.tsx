@@ -1,44 +1,61 @@
+import { Suspense, lazy, type ComponentType } from 'react';
 import { Link, Outlet, createRootRoute, createRoute, createRouter } from '@tanstack/react-router';
 import { AppShell } from '@/components/AppShell';
 import { buttonClass } from '@/components/ui/button';
-import { CheckinActivityPage } from './routes/checkin.$activityId';
-import { CheckinPage } from './routes/checkin';
-import { DashboardPage } from './routes/index';
-import { FilesPage } from './routes/files';
-import { LoginPage } from './routes/login';
-import { MembersPage } from './routes/members';
-import { NoticesPage } from './routes/notices';
-import { LeavePage } from './routes/leave';
-import { ScorePage } from './routes/score';
-import { AppOpenPage } from './routes/app-open';
-import { ScreenPage } from './routes/screen.$activityId';
-import { ScanStudentsPage } from './routes/scan-students';
-import { OverviewPage } from './routes/overview';
-import { AuditPage } from './routes/audit';
-import { SettingsPage } from './routes/settings';
-import { SignupPage } from './routes/signup';
-import { TimetablePage } from './routes/timetable';
-import { TodosPage } from './routes/todos';
 
 /* -------------------------------------------------------------------------- */
-/* 路由表                                                                      */
+/* 路由级代码分割（Code Splitting）                                             */
 /*                                                                            */
-/*  文件名与 URL 一一对应（业务 agent 只替换对应文件里的组件实现）：            */
-/*    /login                → routes/login.tsx                                */
-/*    /                     → routes/index.tsx         （AppShell 内）        */
-/*    /checkin              → routes/checkin.tsx                              */
-/*    /checkin/$activityId  → routes/checkin.$activityId.tsx                  */
-/*    /screen/$activityId   → routes/screen.$activityId.tsx （独立全屏，无壳） */
-/*    /signup               → routes/signup.tsx                               */
-/*    /score                → routes/score.tsx                                */
-/*    /files                → routes/files.tsx                                */
-/*    /members              → routes/members.tsx                              */
-/*    /notices              → routes/notices.tsx                              */
-/*    /todos                → routes/todos.tsx                                */
-/*    /timetable            → routes/timetable.tsx                            */
-/*    /leave                → routes/leave.tsx                                */
-/*    /settings             → routes/settings.tsx                             */
+/* 重构说明：原实现在顶层静态 import 全部 18 个路由页，导致首屏单包高达 1.42MB。  */
+/* 改为按需 lazy 加载 + 统一 Suspense 骨架屏，首屏仅加载当前路由与公共框架。     */
 /* -------------------------------------------------------------------------- */
+
+function RouteFallback() {
+  return (
+    <div className="flex min-h-[45vh] items-center justify-center px-6">
+      <div className="flex items-center gap-2.5 text-[13px] text-fg-muted">
+        <span className="h-4 w-4 animate-spin rounded-full border-2 border-border border-t-brand" />
+        <span>页面加载中…</span>
+      </div>
+    </div>
+  );
+}
+
+function lazyRoute<P extends Record<string, unknown>>(
+  loader: () => Promise<ComponentType<P>>,
+): ComponentType<P> {
+  const LazyComp = lazy(async () => ({ default: await loader() }));
+  return function LazyRouteWrapper(props: P) {
+    return (
+      <Suspense fallback={<RouteFallback />}>
+        <LazyComp {...props} />
+      </Suspense>
+    );
+  };
+}
+
+const LoginPage = lazyRoute(() => import('./routes/login').then((m) => m.LoginPage));
+const AppOpenPage = lazyRoute(() => import('./routes/app-open').then((m) => m.AppOpenPage));
+const ScreenPage = lazyRoute(() => import('./routes/screen.$activityId').then((m) => m.ScreenPage));
+const DashboardPage = lazyRoute(() => import('./routes/index').then((m) => m.DashboardPage));
+const CheckinPage = lazyRoute(() => import('./routes/checkin').then((m) => m.CheckinPage));
+const CheckinActivityPage = lazyRoute(() =>
+  import('./routes/checkin.$activityId').then((m) => m.CheckinActivityPage),
+);
+const SignupPage = lazyRoute(() => import('./routes/signup').then((m) => m.SignupPage));
+const ScorePage = lazyRoute(() => import('./routes/score').then((m) => m.ScorePage));
+const FilesPage = lazyRoute(() => import('./routes/files').then((m) => m.FilesPage));
+const MembersPage = lazyRoute(() => import('./routes/members').then((m) => m.MembersPage));
+const NoticesPage = lazyRoute(() => import('./routes/notices').then((m) => m.NoticesPage));
+const TodosPage = lazyRoute(() => import('./routes/todos').then((m) => m.TodosPage));
+const TimetablePage = lazyRoute(() => import('./routes/timetable').then((m) => m.TimetablePage));
+const LeavePage = lazyRoute(() => import('./routes/leave').then((m) => m.LeavePage));
+const SettingsPage = lazyRoute(() => import('./routes/settings').then((m) => m.SettingsPage));
+const ScanStudentsPage = lazyRoute(() =>
+  import('./routes/scan-students').then((m) => m.ScanStudentsPage),
+);
+const OverviewPage = lazyRoute(() => import('./routes/overview').then((m) => m.OverviewPage));
+const AuditPage = lazyRoute(() => import('./routes/audit').then((m) => m.AuditPage));
 
 function NotFoundPage() {
   return (
@@ -64,28 +81,9 @@ const loginRoute = createRoute({
   component: LoginPage,
 });
 
-/**
- * `/app/*` —— 「请打开 App」的链接入口，同时兜住没装 App 的情况。
- *
- * ## 为什么要专门有个路由
- *
- * Android 的 App Links 声明的是 `https://…/app/...`（见 AndroidManifest 的
- * `pathPrefix="/app"`）。装了 App 的机器，系统在校验
- * `/.well-known/assetlinks.json` 通过后**直接把链接拦进 App**，这个路由根本不会被访问。
- *
- * 但没装 App 的机器（以及从微信里打开的链接）会真的落到网页上 ——
- * 如果不处理就是 404。所以这里把 `/app/signup` 重定向回 `/signup`，
- * 让「同一个链接在两种情况下都能用」。
- *
- * 放在受保护布局**之外**：重定向本身不需要登录，落点自己会做守卫。
- */
 const appLinkRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/app/$',
-  /*
-    不在这里 redirect：Android 浏览器要先尝试唤起 App（见 app-open.tsx）。
-    校验没通过的机器上，redirect 会让用户永远停在网页，看起来像深链失效。
-  */
   component: AppOpenPage,
 });
 
@@ -163,7 +161,6 @@ const timetableRoute = createRoute({
   component: TimetablePage,
 });
 
-/** 请假：学生提交申请，班委/班长两签审批 */
 const leaveRoute = createRoute({
   getParentRoute: () => appLayoutRoute,
   path: '/leave',
@@ -176,25 +173,21 @@ const settingsRoute = createRoute({
   component: SettingsPage,
 });
 
-/** 班委扫学生码：连续扫码代签（`?activityId=` 预选活动） */
 const scanStudentsRoute = createRoute({
   getParentRoute: () => appLayoutRoute,
   path: '/scan-students',
-  // 只声明一个可选的活动预选参数，好让 <Link>/navigate 的 search 有类型
   validateSearch: (search: Record<string, unknown>): { activityId?: string } => ({
     activityId: typeof search.activityId === 'string' ? search.activityId : undefined,
   }),
   component: ScanStudentsPage,
 });
 
-/** 管理总览：跨活动聚合（班委） */
 const overviewRoute = createRoute({
   getParentRoute: () => appLayoutRoute,
   path: '/overview',
   component: OverviewPage,
 });
 
-/** 审计查询：action / actor / targetType 过滤 + 分页 */
 const auditRoute = createRoute({
   getParentRoute: () => appLayoutRoute,
   path: '/audit',
@@ -224,13 +217,6 @@ const routeTree = rootRoute.addChildren([
   ]),
 ]);
 
-/**
- * 路由级兜底错误页。
- *
- * 默认那个是英文的 `Something went wrong! Show Error`，学生和班委都看不懂，
- * 而且没有「重试」——真实最常见的成因是**部署瞬间**：HTML 已经指向新的 JS，
- * 但构建文件还没同步完，动态模块 404 后整页崩在这里。刷新一次通常就好了。
- */
 function RouterError({ error, reset }: { error: unknown; reset: () => void }) {
   const text = error instanceof Error ? error.message : '';
   const likelyStale = /dynamically imported module|Importing a module script failed|Loading chunk/i.test(text);
@@ -246,14 +232,8 @@ function RouterError({ error, reset }: { error: unknown; reset: () => void }) {
         <div className="flex items-center justify-center gap-2 pt-1">
           <button
             type="button"
-            /*
-              原来写死 `text-white`：深色主题里 brand 是亮蓝（hsl(217 91% 62%)），
-              配对颜色 `--cp-brand-fg` 是近黑，白字贴上去几乎看不清。
-              用 buttonClass 就自动跟着主题走。
-            */
             className={buttonClass({ variant: 'primary', size: 'sm' })}
             onClick={() => {
-              // 强制重新拉 HTML 与资源，绕过缓存里的旧 index
               window.location.reload();
             }}
           >
@@ -283,16 +263,6 @@ export const router = createRouter({
   defaultErrorComponent: RouterError,
 });
 
-/**
- * 弱网降级（`W-O-13`）：`2g` / `slow-2g` 下关掉「悬停即预取」。
- *
- * `defaultPreload: 'intent'` 会在鼠标悬停/手指触摸链接时就拉下一屏的 chunk
- * —— 宽带下是好事（点了立刻有），弱网下是灾难：用户只是划过链接，
- * 几百 KB 就出去了，还会拖慢当前页。
- *
- * `effectiveType` 只在支持 Network Information API 的浏览器上有；
- * 不支持的（Safari）保持原样，它们本来也没有 `intent` 预取之外的额外开销。
- */
 try {
   const conn = (navigator as Navigator & { connection?: { effectiveType?: string } }).connection;
   const slow = conn?.effectiveType === '2g' || conn?.effectiveType === 'slow-2g';
@@ -303,12 +273,6 @@ try {
   /* 探测失败保持默认 */
 }
 
-/**
- * 记账「浏览过几个路由」—— PWA 安装卡片的够格条件之一（`W-W-09`）。
- *
- * 订阅 `onResolved` 而不是在各路由组件里写：路由有 17 个，
- * 逐个加一行既容易漏，也会让以后新增路由忘记加。
- */
 router.subscribe('onResolved', () => {
   void import('@/lib/pwa/register').then((m) => m.noteRouteVisit());
 });

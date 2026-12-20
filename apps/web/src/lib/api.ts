@@ -182,6 +182,35 @@ export interface RequestOptions extends Omit<RequestInit, 'body' | 'method'> {
   auth?: boolean;
   /** 401 时不尝试刷新（登录/刷新接口内部使用） */
   skipRefresh?: boolean;
+  /** 单次请求超时（毫秒，默认 30000；0 表示不限时） */
+  timeoutMs?: number;
+}
+
+const DEFAULT_TIMEOUT_MS = 30_000;
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<Response> {
+  if (timeoutMs <= 0) return fetch(url, init);
+  const controller = new AbortController();
+  const external = init.signal;
+  const onExternalAbort = () => controller.abort(external?.reason);
+  if (external) {
+    if (external.aborted) {
+      controller.abort(external.reason);
+    } else {
+      external.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+  const timer = setTimeout(() => controller.abort(new DOMException('请求超时', 'TimeoutError')), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+    if (external) external.removeEventListener('abort', onExternalAbort);
+  }
 }
 
 const NO_REFRESH_PATHS = ['/auth/login', '/auth/refresh', '/auth/logout'];
@@ -266,18 +295,34 @@ function tokenSubject(token: string | null): string | null {
   }
 }
 
+/**
+ * 跨标签页互斥锁：防止多个标签页在 accessToken 过期瞬间并发提交同一个 refreshToken，
+ * 触发后端严格轮换的 reuse detection（revokeAllForPerson）导致全设备被踢下线。
+ */
+async function withCrossTabRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+  if (locks && typeof locks.request === 'function') {
+    return locks.request('classplus_token_refresh', fn);
+  }
+  return fn();
+}
+
 async function refreshTokens(): Promise<RefreshOutcome> {
-  const refreshToken = tokenStore.refresh();
-  if (!refreshToken) return 'invalid';
+  const initialRefresh = tokenStore.refresh();
+  if (!initialRefresh) return 'invalid';
 
   if (!refreshInFlight) {
-    refreshInFlight = (async (): Promise<RefreshOutcome> => {
+    refreshInFlight = withCrossTabRefreshLock(async (): Promise<RefreshOutcome> => {
+      // 拿到跨标签页锁后重新读取：若前一个标签页刚完成轮换，直接返回 stale 复用新 token
+      const refreshToken = tokenStore.refresh();
+      if (!refreshToken) return 'invalid';
+      if (refreshToken !== initialRefresh) return 'stale';
       try {
-        const res = await fetch(`${API_BASE}/auth/refresh`, {
+        const res = await fetchWithTimeout(`${API_BASE}/auth/refresh`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ refreshToken }),
-        });
+        }, DEFAULT_TIMEOUT_MS);
         noteNetworkSuccess();
         if (!res.ok) {
           /*
@@ -312,13 +357,13 @@ async function refreshTokens(): Promise<RefreshOutcome> {
           refreshInFlight = null;
         }, 0);
       }
-    })();
+    });
   }
   return refreshInFlight;
 }
 
 async function send(method: string, path: string, options: RequestOptions): Promise<Response> {
-  const { query, body, auth = true, skipRefresh, headers, ...init } = options;
+  const { query, body, auth = true, skipRefresh, timeoutMs = DEFAULT_TIMEOUT_MS, headers, ...init } = options;
   const finalHeaders = new Headers(headers);
   // 本次请求所属会话代次：只用发起时的 token 对应账号做鉴权，绝不跨账号重放
   const startedAccess = auth ? tokenStore.access() : null;
@@ -351,7 +396,7 @@ async function send(method: string, path: string, options: RequestOptions): Prom
    */
   let res: Response;
   try {
-    res = await fetch(url, { ...init, method, headers: finalHeaders, body: payload });
+    res = await fetchWithTimeout(url, { ...init, method, headers: finalHeaders, body: payload }, timeoutMs);
   } catch (err) {
     noteNetworkFailure(err);
     throw err;
@@ -410,7 +455,7 @@ async function send(method: string, path: string, options: RequestOptions): Prom
       if (retryViewAs) retryHeaders.set('X-View-As', retryViewAs);
       else retryHeaders.delete('X-View-As');
       try {
-        res = await fetch(url, { ...init, method, headers: retryHeaders, body: payload });
+        res = await fetchWithTimeout(url, { ...init, method, headers: retryHeaders, body: payload }, timeoutMs);
       } catch (err) {
         noteNetworkFailure(err);
         throw err;

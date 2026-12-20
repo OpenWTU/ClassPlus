@@ -41,6 +41,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
+import kotlinx.coroutines.launch
 import java.io.File
 
 /**
@@ -112,7 +113,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var errorText: TextView
 
     /** 当前页面 host（用于 `isTrustedPage()`） */
-    private var currentPageHost: String? = null
+    @Volatile private var currentPageHost: String? = null
+    @Volatile private var currentPageScheme: String? = null
 
     /**
      * 正在等待结果的文件选择。
@@ -517,13 +519,17 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
-                currentPageHost = url?.let { Uri.parse(it).host }
+                val parsedPage = url?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                currentPageHost = parsedPage?.host
+                currentPageScheme = parsedPage?.scheme?.lowercase()
                 progress.visibility = View.VISIBLE
                 errorPanel.visibility = View.GONE
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
-                currentPageHost = url?.let { Uri.parse(it).host }
+                val parsedPage = url?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                currentPageHost = parsedPage?.host
+                currentPageScheme = parsedPage?.scheme?.lowercase()
                 progress.visibility = View.GONE
             }
 
@@ -1425,14 +1431,14 @@ class MainActivity : AppCompatActivity() {
          * 刷小组件是"锦上添花"，失败不影响任何交互。
          */
         if (RealtimeService.isEnabled(this) && TokenStore.hasSession()) {
-            val host = this
-            Thread {
+            val appCtx = applicationContext
+            AppScope.io.launch {
                 try {
-                    kotlinx.coroutines.runBlocking { WidgetData.refresh(host) }
+                    WidgetData.refresh(appCtx)
                 } catch (e: Exception) {
-                    WorkerLog.add(host, "widget: onResume 刷新失败 ${e.message}")
+                    WorkerLog.add(appCtx, "widget: onResume 刷新失败 ${e.message}")
                 }
-            }.start()
+            }
         }
     }
 
@@ -1445,6 +1451,8 @@ class MainActivity : AppCompatActivity() {
 
     fun isTrustedPage(): Boolean {
         val host = currentPageHost ?: return false
+        val scheme = currentPageScheme
+        if (scheme != null && scheme != "https") return false
         return isTrustedHost(host)
     }
 

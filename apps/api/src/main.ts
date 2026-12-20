@@ -3,11 +3,35 @@ import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { ValidationPipe, Logger } from '@nestjs/common';
 import { WsAdapter } from '@nestjs/platform-ws';
+import type { Request, Response, NextFunction } from 'express';
 import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/all-exceptions.filter';
 
+function parseCorsOrigins(raw: string | undefined): string[] {
+  return (raw || 'http://localhost:5173')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+}
+
+/**
+ * 基础 HTTP 安全响应头（不依赖外部 helmet 包，零额外依赖）。
+ * 与 Nginx 层安全头互补：即使 API 被直连或测试环境无 Nginx，仍保持纵深防御。
+ */
+function securityHeaders(_req: Request, res: Response, next: NextFunction): void {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('X-DNS-Prefetch-Control', 'off');
+  res.setHeader('Permissions-Policy', 'camera=(self), geolocation=(self), microphone=()');
+  next();
+}
+
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { bufferLogs: false });
+
+  app.disable('x-powered-by');
+  app.use(securityHeaders);
 
   /**
    * 生产环境由本机 nginx 反代（/api/ → 127.0.0.1:3000）。
@@ -23,7 +47,7 @@ async function bootstrap() {
   );
   app.useGlobalFilters(new AllExceptionsFilter());
   app.enableCors({
-    origin: (process.env.CORS_ORIGIN || 'http://localhost:5173').split(','),
+    origin: parseCorsOrigins(process.env.CORS_ORIGIN),
     credentials: true,
   });
   /**

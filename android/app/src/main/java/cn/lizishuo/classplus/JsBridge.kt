@@ -4,6 +4,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.os.Build
 import android.webkit.JavascriptInterface
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -138,18 +139,21 @@ class JsBridge(private val activity: MainActivity) {
         if (!activity.isTrustedPage()) return false
         val target = (url ?: "").trim()
         if (target.isEmpty()) return false
-        return try {
-            ui {
-                val intent = android.content.Intent(
-                    android.content.Intent.ACTION_VIEW,
-                    android.net.Uri.parse(target),
-                ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        val uri = runCatching { android.net.Uri.parse(target) }.getOrNull() ?: return false
+        val scheme = uri.scheme?.lowercase()
+        // 仅允许 http/https 外链，阻断 intent:// / file:// / content:// 等恶意跳转
+        if (scheme != "http" && scheme != "https") return false
+        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, uri)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (intent.resolveActivity(context.packageManager) == null) return false
+        ui {
+            try {
                 context.startActivity(intent)
+            } catch (e: Exception) {
+                WorkerLog.add(context, "openExternal 失败: ${e.message}")
             }
-            true
-        } catch (e: Exception) {
-            false
         }
+        return true
     }
 
     /**
@@ -208,10 +212,12 @@ class JsBridge(private val activity: MainActivity) {
             emit("download", JSONObject().put("reqId", reqId ?: "").put("ok", false).put("error", "empty_url"))
             return
         }
-        try {
-            ui { Downloader.enqueue(activity, target, name ?: "", reqId ?: "") }
-        } catch (e: Exception) {
-            emit("download", JSONObject().put("reqId", reqId ?: "").put("ok", false).put("error", e.message ?: "error"))
+        ui {
+            try {
+                Downloader.enqueue(activity, target, name ?: "", reqId ?: "")
+            } catch (e: Exception) {
+                emit("download", JSONObject().put("reqId", reqId ?: "").put("ok", false).put("error", e.message ?: "error"))
+            }
         }
     }
 
@@ -314,15 +320,13 @@ class JsBridge(private val activity: MainActivity) {
     fun sampleEnv(activityId: String?, windowKind: String?) {
         if (!activity.isTrustedPage()) return
         val host = context
-        Thread {
+        AppScope.io.launch {
             try {
-                kotlinx.coroutines.runBlocking {
-                    EnvSampler.sample(host, activityId, windowKind)
-                }
+                EnvSampler.sample(host, activityId, windowKind)
             } catch (e: Exception) {
                 WorkerLog.add(host, "env: 桥调用异常 ${e.message}")
             }
-        }.start()
+        }
     }
 
     /**
@@ -499,12 +503,11 @@ class JsBridge(private val activity: MainActivity) {
             return
         }
 
-        Thread {
-            val ok = kotlinx.coroutines.runBlocking {
-                ApiClient.adoptWebToken(context, token)
-            }
+        val appCtx = context
+        AppScope.io.launch {
+            val ok = ApiClient.adoptWebToken(appCtx, token)
             emit("session", JSONObject().put("reqId", reqId ?: "").put("ok", ok))
-        }.start()
+        }
     }
 
     /**
@@ -527,12 +530,11 @@ class JsBridge(private val activity: MainActivity) {
             return
         }
         TokenStore.clear()
-        Thread {
-            val ok = kotlinx.coroutines.runBlocking {
-                ApiClient.adoptWebToken(context, token)
-            }
+        val appCtx = context
+        AppScope.io.launch {
+            val ok = ApiClient.adoptWebToken(appCtx, token)
             emit("session", JSONObject().put("reqId", reqId ?: "").put("ok", ok).put("rebuilt", true))
-        }.start()
+        }
     }
 
     /** 原生主动注销 App 那条会话（网页登出时调） */

@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -7,7 +6,6 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import ExcelJS from 'exceljs';
 import type { Activity, CheckinRecord } from '@classplus/db';
 import { Prisma } from '@classplus/db';
 import type { AuthContext, CheckinPolicy } from '@classplus/shared';
@@ -16,22 +14,18 @@ import { RealtimePublisher } from '../realtime/realtime.publisher';
 import { PrismaService } from '../../prisma/prisma.service';
 import { resolvePersonalCode } from './checkin.personal-code';
 import { randomToken } from '../../common/crypto';
-import { ActivityRosterService, mergeLeave, summarize } from '../activity/roster.service';
+import { ActivityRosterService } from '../activity/roster.service';
 import { ActivityService } from '../activity/activity.service';
 import { SettleService } from '../score/settle.service';
 import {
   ACTIVITY_STATUS_MESSAGE,
-  CHECKIN_METHOD_LABELS,
   CHECKIN_STATUS_LABELS,
   DEAD_STATUSES,
 } from '../activity/activity.policy';
 import {
-  BIGINT_MAX,
   formatDateTime,
   formatTimeOfDay,
-  formatDateTimeSecond,
   serializeActivity,
-  serializeCheckinRecord,
 } from '../activity/activity.mapper';
 import type {
   BatchMarkInput,
@@ -45,7 +39,7 @@ import type {
   SelfCheckinInput,
 } from './checkin.dto';
 import { CheckinRiskService, RISK_KIND_LABELS, riskKindLabel } from './checkin.risk';
-import { directionLabel, maskIp } from './checkin.mask';
+import { maskIp } from './checkin.mask';
 import { evaluateFence, type FenceSpec } from './checkin.geo';
 import {
   PHASE_HINTS,
@@ -87,6 +81,29 @@ import {
  */
 export * from './checkin.phase';
 export { REVIEW_STATUS_LABELS, reviewTransition } from './checkin.review';
+export {
+  METHOD_LABELS,
+  buildCheckinDetailRow,
+  buildEmptyCheckinRow,
+  computeCheckinStats,
+  parseRecordId,
+  serializeCheckinDetailRecord,
+  todoRecordRef,
+  type CheckinDetailRow,
+  type CheckinListStats,
+} from './checkin.presenter';
+import {
+  METHOD_LABELS,
+  buildCheckinDetailRow,
+  buildEmptyCheckinRow,
+  computeCheckinStats,
+  parseRecordId,
+  serializeCheckinDetailRecord,
+  todoRecordRef,
+  type CheckinDetailRow,
+  type CheckinListStats,
+} from './checkin.presenter';
+import { buildCheckinExportXlsx } from './checkin.export';
 
 export const XLSX_MIME =
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -97,13 +114,6 @@ export { LIVE_WINDOW_SECONDS } from './checkin.live';
 export const LIVE_RECENT_LIMIT = 8;
 /** 风险线索一次最多返回多少条（列表够班委扫一眼即可，导出另有全量） */
 export const RISK_LIST_LIMIT = 500;
-
-/** 共用标签表已含 location / reverse_qr；保留兜底映射，避免历史脏值回显原始枚举 */
-const METHOD_LABELS: Record<string, string> = {
-  ...CHECKIN_METHOD_LABELS,
-  location: '定位',
-  reverse_qr: '学生码',
-};
 
 /** 二维码 token 在事务里被抢光时抛出，用于回滚已写入的签到记录 */
 class ChallengeExhaustedError extends Error {}
@@ -121,80 +131,6 @@ const asJson = (value: unknown): Prisma.InputJsonValue =>
 
 const isUniqueViolation = (error: unknown): boolean =>
   error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
-
-/** 签到明细的一行：应到人员一定有行，未签到补 absent 占位 */
-export interface CheckinDetailRow {
-  personSno: string;
-  name: string;
-  status: string;
-  statusLabel: string;
-  checkedAt: Date | null;
-  method: string | null;
-  methodLabel: string | null;
-  remark: string | null;
-  direction: string;
-  recordId: string | null;
-  operatorSno: string | null;
-  /** true = 名册内无签到记录，服务端补的占位行 */
-  placeholder: boolean;
-  /**
-   * 这一行的人**已经批了本场的假**。
-   *
-   * 与 `status === 'leave'` 的区别：有签到记录的人也可能是先请假后到场，
-   * 这时他就是正常到场，`onLeave` 仍为 true（用于显示"已批假"），
-   * 但状态是签到态。
-   */
-  onLeave?: boolean;
-  /** 审批态四态（契约 §3）：pending/approved/rejected/revoked */
-  reviewStatus: ReviewStatus;
-  reviewStatusLabel: string;
-  reviewedBy: string | null;
-  reviewedAt: Date | null;
-  reviewNote: string | null;
-  /** 定位签到时距围栏圆心米数 / 浏览器上报精度 */
-  distM: number | null;
-  accuracy: number | null;
-  /** 已签退时间；null = 没有有效签退 */
-  checkedOutAt: Date | null;
-  /**
-   * 签退侧的完整留痕。
-   *
-   * 原来整行只带**签到**记录的 method/distM/accuracy/operatorSno，
-   * 签退那句记录虽然存了方式、定位、操作人，却从来没下发过 ——
-   * 班委查「谁在门口代签退的」时看不到任何依据。
-   */
-  outRecordId: string | null;
-  outMethod: string | null;
-  outMethodLabel: string | null;
-  outDistM: number | null;
-  outAccuracy: number | null;
-  outOperatorSno: string | null;
-  outReviewStatus: ReviewStatus | null;
-  outReviewStatusLabel: string | null;
-  outRemark: string | null;
-  /** 已签到但无签退且已过签退截止（早退，只标记不自动改状态） */
-  checkoutMissing: boolean;
-  /** 掩码后的 IP（`a.b.c.*`）；原始 IP 不出后端（契约 A5） */
-  ipMasked: string | null;
-  /** 同 deviceHash 的其他人姓名（不含本人） */
-  deviceSharedWith: string[];
-  /** 该记录关联的 RiskEvent kind（RiskEvent 无 recordId，按人 + 最近时间归属） */
-  riskKinds: string[];
-}
-
-export interface CheckinListStats {
-  present: number;
-  late: number;
-  leave: number;
-  absent: number;
-  /** 待审人数（单独计数，不计入 present/late，也不计入 absent） */
-  pending: number;
-  /** 已作废人数（计入 absent） */
-  revoked: number;
-  /** 已签退人数 */
-  out: number;
-  total: number;
-}
 
 export interface LiveRecentItem {
   personSno: string;
@@ -1861,145 +1797,23 @@ export class CheckinService {
 
     const detail = await this.listCheckins(rawId, ctx);
     const riskItems = await this.loadRiskItems(activity);
-    const workbook = new ExcelJS.Workbook();
-    workbook.creator = 'ClassPlus';
-    workbook.created = new Date();
-
-    // 1) 签到明细
-    const detailSheet = workbook.addWorksheet('签到明细', {
-      views: [{ state: 'frozen', ySplit: 1 }],
+    const { buffer, filename, sha256 } = await buildCheckinExportXlsx({
+      activityTitle: detail.activity.title,
+      items: detail.items,
+      stats: detail.stats,
+      riskItems,
     });
-    detailSheet.columns = [
-      { header: '学号', key: 'sno', width: 18 },
-      { header: '姓名', key: 'name', width: 14 },
-      { header: '状态', key: 'status', width: 10 },
-      { header: '方向', key: 'direction', width: 8 },
-      { header: '签到时间', key: 'checkedAt', width: 22 },
-      { header: '签退时间', key: 'checkedOutAt', width: 22 },
-      { header: '签到方式', key: 'method', width: 12 },
-      { header: '审批状态', key: 'review', width: 10 },
-      { header: '审批人', key: 'reviewedBy', width: 14 },
-      { header: '备注', key: 'remark', width: 28 },
-      { header: '签到距围栏(m)', key: 'distM', width: 14 },
-      { header: '签到精度(m)', key: 'accuracy', width: 13 },
-      { header: 'IP 掩码', key: 'ip', width: 16 },
-      // 签退侧留痕：原来整张表只有签到那一侧，代签退完全查不出依据
-      { header: '签退方式', key: 'outMethod', width: 12 },
-      { header: '签退距围栏(m)', key: 'outDistM', width: 14 },
-      { header: '签退精度(m)', key: 'outAccuracy', width: 13 },
-      { header: '签退代签人', key: 'outOperator', width: 14 },
-      { header: '签退审批', key: 'outReview', width: 10 },
-      { header: '签退备注', key: 'outRemark', width: 24 },
-    ];
-    for (const row of detail.items) {
-      detailSheet.addRow({
-        sno: row.personSno,
-        name: row.name,
-        status: row.statusLabel,
-        direction: directionLabel(row.direction),
-        checkedAt: formatDateTimeSecond(row.checkedAt),
-        checkedOutAt: formatDateTimeSecond(row.checkedOutAt),
-        method: row.method ? (METHOD_LABELS[row.method] ?? row.method) : '',
-        review: row.reviewStatusLabel,
-        reviewedBy: row.reviewedBy ?? '',
-        remark: row.remark ?? '',
-        distM: row.distM ?? '',
-        accuracy: row.accuracy ?? '',
-        ip: row.ipMasked ?? '',
-        outMethod: row.outMethodLabel ?? '',
-        outDistM: row.outDistM ?? '',
-        outAccuracy: row.outAccuracy ?? '',
-        outOperator: row.outOperatorSno ?? '',
-        outReview: row.outReviewStatusLabel ?? '',
-        outRemark: row.outRemark ?? '',
-      });
-    }
-    detailSheet.getColumn('sno').numFmt = '@';
-
-    // 2) 未签到名单（只列 status=absent；请假的人不算「未签到」）
-    const absentSheet = workbook.addWorksheet('未签到名单', {
-      views: [{ state: 'frozen', ySplit: 1 }],
-    });
-    absentSheet.columns = [
-      { header: '学号', key: 'sno', width: 18 },
-      { header: '姓名', key: 'name', width: 14 },
-      { header: '状态', key: 'status', width: 10 },
-    ];
-    for (const row of detail.items) {
-      if (row.status !== 'absent') continue;
-      absentSheet.addRow({ sno: row.personSno, name: row.name, status: row.statusLabel });
-    }
-    absentSheet.getColumn('sno').numFmt = '@';
-
-    // 3) 统计
-    const stats = detail.stats;
-    const checkoutMissing = detail.items.filter((row) => row.checkoutMissing).length;
-    const rate = stats.total > 0 ? (stats.present + stats.late) / stats.total : 0;
-    const statsSheet = workbook.addWorksheet('统计');
-    statsSheet.columns = [
-      { header: '指标', key: 'label', width: 16 },
-      { header: '数值', key: 'value', width: 12 },
-    ];
-    const statsRows: [string, number | string][] = [
-      ['应到', stats.total],
-      ['实到', stats.present],
-      ['迟到', stats.late],
-      ['请假', stats.leave],
-      ['待审', stats.pending],
-      ['缺勤', stats.absent],
-      ['未签退', checkoutMissing],
-    ];
-    for (const [label, value] of statsRows) statsSheet.addRow({ label, value });
-    const rateRow = statsSheet.addRow({ label: '到场率', value: Math.round(rate * 10000) / 10000 });
-    rateRow.getCell('value').numFmt = '0.0%';
-
-    for (const sheet of [detailSheet, absentSheet, statsSheet]) {
-      const header = sheet.getRow(1);
-      header.font = { bold: true };
-      header.alignment = { vertical: 'middle' };
-    }
-
-    // 4) 风险线索
-    const riskSheet = workbook.addWorksheet('风险线索', {
-      views: [{ state: 'frozen', ySplit: 1 }],
-    });
-    riskSheet.columns = [
-      { header: '学号', key: 'sno', width: 18 },
-      { header: '姓名', key: 'name', width: 14 },
-      { header: '类型', key: 'kind', width: 14 },
-      { header: '时间', key: 'at', width: 22 },
-    ];
-    for (const item of riskItems) {
-      riskSheet.addRow({
-        sno: item.personSno,
-        name: item.personName,
-        kind: item.kindLabel,
-        at: formatDateTimeSecond(item.at),
-      });
-    }
-    riskSheet.getColumn('sno').numFmt = '@';
-    const riskHeader = riskSheet.getRow(1);
-    riskHeader.font = { bold: true };
-    riskHeader.alignment = { vertical: 'middle' };
-
-    const buffer = Buffer.from((await workbook.xlsx.writeBuffer()) as ArrayBuffer);
-    const digest = createHash('sha256').update(buffer).digest('hex');
 
     await this.audit(
       ctx,
       'checkin.export',
       String(activity.id),
-      { rows: detail.items.length, sha256: digest, sheets: 4, risks: riskItems.length },
+      { rows: detail.items.length, sha256, sheets: 4, risks: riskItems.length },
       null,
       'activity',
     );
 
-    const safeTitle = detail.activity.title.replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40) || 'activity';
-    const stamp = formatDateTime(new Date()).replace(/[-: ]/g, '');
-    return {
-      buffer,
-      filename: `${safeTitle}-签到明细-${stamp}.xlsx`,
-    };
+    return { buffer, filename };
   }
 
   // ---------------------------------------------------------------- 我的签到
@@ -2522,186 +2336,10 @@ export class CheckinService {
     return [...new Set(risks)];
   }
 
-  /** 统计口径：只统计 approved；pending 单独计数；revoked/rejected/无记录都归 absent */
-  private statsOf(
-    rosterSize: number,
-    records: { personSno: string; status: string; reviewStatus: string; direction?: string }[],
-    outCount?: number,
-    /**
-     * 本场已批准的请假学号。
-     *
-     * 原来请假人数恒为 0 —— 统计只扫签到记录，从不查 score_leave，
-     * 于是「请假 3 人」在界面上永远显示 0，缺勤人数也把这 3 人算了进去。
-     */
-    leaveSnos?: Set<string>,
-  ): CheckinListStats {
-    const first = new Map<string, { personSno: string; status: string; reviewStatus: string }>();
-    for (const record of records) {
-      if (record.direction && record.direction !== 'in') continue;
-      if (!first.has(record.personSno)) {
-        first.set(record.personSno, record);
-      }
-    }
-
-    const approved = [...first.values()].filter((record) => record.reviewStatus === 'approved');
-    const counted = summarize(approved);
-
-    let pending = 0;
-    let revoked = 0;
-    for (const record of first.values()) {
-      if (record.reviewStatus === 'pending') pending += 1;
-      else if (record.reviewStatus === 'revoked') revoked += 1;
-    }
-
-    // 请假并入四档（与活动统计接口共用同一个纯函数，避免口径再次漂移）。
-    // 传全部 in 记录而不是只传 approved：待审的人已经单独计入 pending，
-    // 不能再按「请假占位」加一次 leave，否则两项相加会超过应到人数。
-    const merged = mergeLeave(counted, [...first.values()], leaveSnos ?? []);
-    const leave = merged.leave;
-
-    /*
-      请假**不算到场**。
-      原来写成 present + late + leave，是把"请假"混进"来了"，
-      班委看到"到场 25/31"会以为人都到了，实际上 3 个是补不了课的假。
-      与上面注释"请假的人既不算到场也不算缺勤"保持一致。
-    */
-    const attended = counted.present + counted.late;
-    const total = Math.max(rosterSize, 0);
-    return {
-      ...counted,
-      leave,
-      pending,
-      revoked,
-      out: outCount ?? 0,
-      total,
-      /*
-        待审计入 pending 不算缺席（旧站不变量）；revoked/rejected 与「根本没来」都归 absent。
-
-        请假也要从 absent 里扣掉：原来只从 attended 里排除假、
-        却仍用 `total - attended - pending` 算缺席 ——
-        结果「请假 9 人」同时被算成「缺勤 9 人」，两者相加超过总人数。
-      */
-      absent: Math.max(0, total - attended - pending - leave),
-    };
-  }
-
-  private serializeRecord(record: CheckinRecord) {
-    return {
-      ...serializeCheckinRecord(record),
-      methodLabel: METHOD_LABELS[record.method] ?? record.method,
-      reviewStatus: record.reviewStatus,
-      reviewStatusLabel: REVIEW_STATUS_LABELS[record.reviewStatus] ?? record.reviewStatus,
-      reviewedBy: record.reviewedBy ?? null,
-      reviewedAt: record.reviewedAt ?? null,
-      reviewNote: record.reviewNote ?? null,
-      distM: record.distM ?? null,
-      accuracy: record.accuracy ?? null,
-    };
-  }
-
-  /**
-   * 名册内但没签到的那一行。
-   *
-   * `onLeave = true` 时**状态直接是请假**，不是"未签到"——
-   * 原来请假只进了统计，行仍显示"未签到"，
-   * 于是班委在列表里看到 3 个未签到、统计却说"请假 3"，
-   * 两条信息对不上，班委只能挨个点开问。
-   */
-  private emptyRow(personSno: string, name: string, onLeave = false): CheckinDetailRow {
-    return {
-      personSno,
-      name,
-      // 批了假的人不该被当成"未签到"：报表、催签、导出全靠这个字段
-      status: onLeave ? 'leave' : 'absent',
-      statusLabel: onLeave ? CHECKIN_STATUS_LABELS.leave : CHECKIN_STATUS_LABELS.absent,
-      onLeave: onLeave || undefined,
-      checkedAt: null,
-      method: null,
-      methodLabel: null,
-      remark: null,
-      direction: 'in',
-      recordId: null,
-      operatorSno: null,
-      placeholder: true,
-      reviewStatus: 'approved',
-      reviewStatusLabel: REVIEW_STATUS_LABELS.approved,
-      reviewedBy: null,
-      reviewedAt: null,
-      reviewNote: null,
-      distM: null,
-      accuracy: null,
-      checkedOutAt: null,
-      // 占位行本来就没签到，谈不上「已签到未签退」
-      checkoutMissing: false,
-      // 没有记录就没有 IP / 设备 / 风险可谈
-      ipMasked: null,
-      deviceSharedWith: [],
-      riskKinds: [],
-      outRecordId: null,
-      outMethod: null,
-      outMethodLabel: null,
-      outDistM: null,
-      outAccuracy: null,
-      outOperatorSno: null,
-      outReviewStatus: null,
-      outReviewStatusLabel: null,
-      outRemark: null,
-    };
-  }
-
-  private toRow(
-    personSno: string,
-    name: string,
-    record: CheckinRecord,
-    extras: {
-      checkedOutAt: Date | null;
-      checkoutMissing: boolean;
-      ipMasked: string | null;
-      deviceSharedWith: string[];
-      riskKinds: string[];
-      outRecord?: CheckinRecord | null;
-    },
-  ): CheckinDetailRow {
-    const out = extras.outRecord ?? null;
-    return {
-      personSno,
-      name: name || record.displayName,
-      status: record.status,
-      statusLabel: CHECKIN_STATUS_LABELS[record.status] ?? record.status,
-      checkedAt: record.checkedAt,
-      method: record.method,
-      methodLabel: METHOD_LABELS[record.method] ?? record.method,
-      remark: record.remark ?? null,
-      direction: record.direction,
-      recordId: String(record.id),
-      operatorSno: record.operatorSno ?? null,
-      placeholder: false,
-      reviewStatus: record.reviewStatus,
-      reviewStatusLabel: REVIEW_STATUS_LABELS[record.reviewStatus] ?? record.reviewStatus,
-      reviewedBy: record.reviewedBy ?? null,
-      reviewedAt: record.reviewedAt ?? null,
-      reviewNote: record.reviewNote ?? null,
-      distM: record.distM ?? null,
-      accuracy: record.accuracy ?? null,
-      checkedOutAt: extras.checkedOutAt,
-      checkoutMissing: extras.checkoutMissing,
-      // 签退侧留痕：方式 / 定位 / 代签人 / 审批态 / 备注
-      outRecordId: out ? String(out.id) : null,
-      outMethod: out?.method ?? null,
-      outMethodLabel: out ? (METHOD_LABELS[out.method] ?? out.method) : null,
-      outDistM: out?.distM ?? null,
-      outAccuracy: out?.accuracy ?? null,
-      outOperatorSno: out?.operatorSno ?? null,
-      outReviewStatus: out?.reviewStatus ?? null,
-      outReviewStatusLabel: out
-        ? (REVIEW_STATUS_LABELS[out.reviewStatus] ?? out.reviewStatus)
-        : null,
-      outRemark: out?.remark ?? null,
-      ipMasked: extras.ipMasked,
-      deviceSharedWith: extras.deviceSharedWith,
-      riskKinds: extras.riskKinds,
-    };
-  }
+  private statsOf = computeCheckinStats;
+  private serializeRecord = serializeCheckinDetailRecord;
+  private emptyRow = buildEmptyCheckinRow;
+  private toRow = buildCheckinDetailRow;
 
   private webBaseUrl(): string {
     const base = process.env.WEB_BASE_URL || process.env.APP_WEB_URL || 'http://localhost:5173';
@@ -2734,31 +2372,3 @@ export class CheckinService {
 
 type CheckinMethodName = 'qr' | 'passcode' | 'manual' | 'location' | 'reverse_qr';
 
-/**
- * 极简快照里的「我的记录」只给三件套：状态 / 签到时间 / 方式。
- * 原始 IP、设备指纹、备注一律不出——极简页只需要「签了没」。
- */
-function todoRecordRef(record: CheckinRecord): {
-  status: string;
-  checkedAt: string;
-  method: string;
-} {
-  return {
-    status: record.status,
-    checkedAt: record.checkedAt.toISOString(),
-    method: record.method,
-  };
-}
-
-/** 记录 id 只接受纯数字（不要落到 Prisma 的类型错误） */
-function parseRecordId(raw: string | undefined): bigint {
-  const text = (raw ?? '').trim();
-  if (!/^\d{1,19}$/.test(text)) {
-    throw new BadRequestException({ code: 'bad_record_id', message: '签到记录 ID 不合法' });
-  }
-  const id = BigInt(text);
-  if (id > BIGINT_MAX) {
-    throw new BadRequestException({ code: 'bad_record_id', message: '签到记录 ID 不合法' });
-  }
-  return id;
-}

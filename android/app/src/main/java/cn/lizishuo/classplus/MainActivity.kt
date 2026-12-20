@@ -70,15 +70,15 @@ class MainActivity : AppCompatActivity() {
         val BASE_URL: String = BuildConfig.BASE_URL.trimEnd('/') + "/"
 
         /** 站内域名（从 BASE_URL 推导，不手工维护第二份） */
-        val IN_APP_HOSTS: Array<String> = run {
+        val IN_APP_HOSTS: Set<String> = run {
             val host = Uri.parse(BASE_URL).host ?: ""
-            if (host.isEmpty()) arrayOf() else arrayOf(host)
+            if (host.isEmpty()) emptySet() else setOf(host)
         }
 
         /** SSO 域名：只给导航白名单，**不给** JS 桥 */
-        val SSO_NAV_HOSTS: Array<String> = arrayOf(BuildConfig.SSO_HOST.trim())
+        val SSO_NAV_HOSTS: Set<String> = setOf(BuildConfig.SSO_HOST.trim())
             .filter { it.isNotEmpty() }
-            .toTypedArray()
+            .toSet()
 
         private const val BACK_TWICE_MS = 2000L
 

@@ -193,6 +193,23 @@ export interface AttendanceRow {
   reviewStatusLabel?: string | null;
 }
 
+/** 后端 CheckinDetailRow 已下发签到/签退两侧的留痕，AttendanceRow 未逐一声明，这里补齐（缺失时显示「—」） */
+export interface AttendanceRowExt extends AttendanceRow {
+  /** 签到：距围栏圆心米数 / 定位精度（米） */
+  distM?: number | null;
+  accuracy?: number | null;
+  /** 签退侧留痕：方式 / 定位 / 代签人 / 审批 / 备注 */
+  outRecordId?: string | null;
+  outMethod?: string | null;
+  outMethodLabel?: string | null;
+  outDistM?: number | null;
+  outAccuracy?: number | null;
+  outOperatorSno?: string | null;
+  outReviewStatus?: string | null;
+  outReviewStatusLabel?: string | null;
+  outRemark?: string | null;
+}
+
 export interface AttendanceResponse {
   activity: {
     id: string;

@@ -33,10 +33,11 @@ export interface CheckinExportResult {
  * 用户输入的姓名、备注若以 `=` / `+` / `-` / `@` / `\t` / `\r` 开头，
  * 在导出表格中前置单引号使其强制按纯文本渲染。
  */
-export function sanitizeExcelCell(value: string | null | undefined): string {
-  const text = value ?? '';
-  if (!text) return '';
-  return /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+export function sanitizeExcelCell(value: string | number | null | undefined): string | number {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'number') return value;
+  if (!value) return '';
+  return /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
 }
 
 /** 生成 4 Sheet 考勤工作簿（签到明细 / 未签到名单 / 统计 / 风险线索）并返回 Buffer 与 SHA-256 */

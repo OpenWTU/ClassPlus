@@ -1,13 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Gavel, Hourglass, ListChecks, Undo2, UserCog } from 'lucide-react';
+import { Check, ChevronDown, Gavel, Hourglass, ListChecks, UserCog } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { cn } from '@/lib/cn';
 import { DataTable, type Column } from '@/components/DataTable';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
 import { EmptyState } from '@/components/ui/empty-state';
-import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs } from '@/components/ui/tabs';
 import { useToast } from '@/components/ui/toast';
 import { ApiError, errorMessage } from '@/lib/api';
@@ -23,14 +21,14 @@ import {
   CHECKIN_STATUS_META,
   DEAD_STATUSES,
   REVIEW_DONE_LABEL,
-  REVIEW_META,
   formatDateTime,
-  formatTimeOfDay,
+  isAwaitingCheckout,
 } from './meta';
 import { useIsMobile } from './useIsMobile';
-import { ReviewActions, RiskTags, RowDetailPopover } from './AttendanceRowParts';
+import { ReviewActions, RowDetailPopover } from './AttendanceRowParts';
+import { riskMeta } from './riskMeta';
 import { MobileAttendanceList } from './AttendanceMobileList';
-import type { ActivityDetail, AttendanceRow, ReviewDecision } from './types';
+import type { ActivityDetail, AttendanceRow, AttendanceRowExt, ReviewDecision } from './types';
 
 const FILTERS = [
   { value: 'all', label: '全部' },
@@ -50,29 +48,6 @@ const FILTERS = [
 ] as const;
 
 type FilterValue = (typeof FILTERS)[number]['value'];
-
-/**
- * 「未签退」的唯一判定口径。
- *
- * 只看**客观事实**：已签到（approved 的 present/late）且 `checkedOutAt` 为空。
- * 不看签退窗口是否关闭，也不看后端 `checkoutMissing`（那是「逾期」语义，给结算用）。
- *
- * 排除项各有理由：
- *   · `placeholder`（未签到的人）—— 本来就没签到，谈不上没签退
- *   · `reviewStatus !== 'approved'` —— 待审/已驳回的签到不算数，与他处口径一致
- *   · `status === 'absent'` / `'leave'` —— 缺席和请假不需要签退
- *
- * 顶部统计、筛选页签、卡片徽标三处都用它 —— 以前同一个判断在统计里写了
- * 一遍、在别处又各写一遍，口径迟早跑偏。
- */
-function isAwaitingCheckout(row: AttendanceRow): boolean {
-  return (
-    !row.placeholder &&
-    row.reviewStatus === 'approved' &&
-    row.checkedOutAt === null &&
-    (row.status === 'present' || row.status === 'late')
-  );
-}
 
 function matches(row: AttendanceRow, filter: FilterValue): boolean {
   if (filter === 'all') return true;
@@ -108,27 +83,6 @@ export interface AttendancePanelProps {
 /** 明细行的唯一键：占位行（未签到）没有 recordId */
 function rowKeyOf(row: AttendanceRow): string {
   return `${row.personSno}-${row.recordId ?? 'absent'}`;
-}
-
-/**
- * 后端 `CheckinDetailRow` 已下发签到与签退两侧的留痕，前端 `types.ts` 的
- * `AttendanceRow` 未逐一声明，这里用局部扩展兜底：
- * 不猜值、不强断言数据库形状，缺失时一律显示「—」。
- */
-interface AttendanceRowExt extends AttendanceRow {
-  /** 签到：距围栏圆心米数 / 定位精度（米） */
-  distM?: number | null;
-  accuracy?: number | null;
-  /** 签退侧留痕：方式 / 定位 / 代签人 / 审批 / 备注 */
-  outRecordId?: string | null;
-  outMethod?: string | null;
-  outMethodLabel?: string | null;
-  outDistM?: number | null;
-  outAccuracy?: number | null;
-  outOperatorSno?: string | null;
-  outReviewStatus?: string | null;
-  outReviewStatusLabel?: string | null;
-  outRemark?: string | null;
 }
 
 /**

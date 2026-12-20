@@ -11,6 +11,7 @@ import {
   readPolicy,
   summarize,
   tagsFrom,
+  type PlanItem,
   type MetaView,
   type PolicyView,
   type Tag,

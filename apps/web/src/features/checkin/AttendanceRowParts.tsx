@@ -1,14 +1,13 @@
-import { ChevronDown } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Undo2 } from 'lucide-react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { cn } from '@/lib/cn';
 import { Badge } from '@/components/ui/badge';
 import type { BadgeTone } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { riskMeta, sharedDeviceText } from './riskMeta';
-import { REVIEW_META, formatDateTime, formatTimeOfDay } from './meta';
-import type { AttendanceRow, ReviewDecision } from './types';
+import { CHECKIN_STATUS_META, REVIEW_META, formatDateTime } from './meta';
+import type { AttendanceRow, AttendanceRowExt, ReviewDecision } from './types';
 
 /* -------------------------------------------------------------------------- */
 /* 审批动作                                                                    */

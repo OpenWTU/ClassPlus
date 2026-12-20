@@ -142,14 +142,14 @@ export class RateLimiter {
     const expireSpan = defaultWindowMs * 2;
     if (this.buckets.size < MAX_KEYS) {
       if (this.buckets.size > MAX_KEYS / 2) {
-        for (const [k, v] of this.buckets) {
+        for (const [k, v] of this.buckets.entries()) {
           if (now - v.windowStart >= expireSpan) this.buckets.delete(k);
         }
       }
       return;
     }
 
-    for (const [k, v] of this.buckets) {
+    for (const [k, v] of this.buckets.entries()) {
       if (now - v.windowStart >= expireSpan) this.buckets.delete(k);
     }
 

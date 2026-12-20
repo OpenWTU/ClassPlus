@@ -26,7 +26,7 @@ function detectChunkLoadError(error: Error): boolean {
  * - 捕获页面渲染异常，避免单个路由崩溃导致整站白屏。
  */
 export class RouteErrorBoundary extends Component<Props, State> {
-  state: State = { error: null, isChunkError: false };
+  override state: State = { error: null, isChunkError: false };
 
   static getDerivedStateFromError(error: Error): State {
     return {
@@ -35,7 +35,7 @@ export class RouteErrorBoundary extends Component<Props, State> {
     };
   }
 
-  componentDidCatch(_error: Error, _info: ErrorInfo) {
+  override componentDidCatch(_error: Error, _info: ErrorInfo) {
     // 保持静默兜底，由用户点击刷新或重试恢复
   }
 
@@ -47,7 +47,7 @@ export class RouteErrorBoundary extends Component<Props, State> {
     this.setState({ error: null, isChunkError: false });
   };
 
-  render() {
+  override render() {
     if (!this.state.error) return this.props.children;
 
     return (

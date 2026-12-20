@@ -7,11 +7,25 @@ import type { BadgeTone } from '@/components/ui';
 import type {
   ActivityStatus,
   ActivityType,
+  AttendanceRow,
   CheckinPhase,
   CheckinReviewStatus,
   CheckinStatus,
   ReviewDecision,
 } from './types';
+
+/**
+ * 「未签退」的唯一判定口径：已签到（approved 的 present/late）且 checkedOutAt 为空。
+ * 明确不把 placeholder / 待审 / 驳回 / 缺席 / 请假算进去。
+ */
+export function isAwaitingCheckout(row: AttendanceRow): boolean {
+  return (
+    !row.placeholder &&
+    row.reviewStatus === 'approved' &&
+    row.checkedOutAt === null &&
+    (row.status === 'present' || row.status === 'late')
+  );
+}
 
 /* -------------------------------------------------------------------------- */
 /* 徽章口径（tone 全部走设计 token，暗色自动适配）                              */

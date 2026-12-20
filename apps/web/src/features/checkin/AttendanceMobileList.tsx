@@ -1,11 +1,13 @@
-import { Check, Gavel, UserCog } from 'lucide-react';
+import { Check, ChevronDown } from 'lucide-react';
+import { useState } from 'react';
 import { cn } from '@/lib/cn';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { EmptyState } from '@/components/ui/empty-state';
-import { CHECKIN_STATUS_META, REVIEW_META, formatTimeOfDay } from './meta';
-import { ReviewActions, RiskTags, RowFacts } from './AttendanceRowParts';
+import { Skeleton } from '@/components/ui/skeleton';
+import { CHECKIN_STATUS_META, REVIEW_META, formatTimeOfDay, isAwaitingCheckout } from './meta';
+import { ReviewActions, RowFacts } from './AttendanceRowParts';
 import type { AttendanceRow, ReviewDecision } from './types';
 
 /* -------------------------------------------------------------------------- */

@@ -13,6 +13,7 @@ import type { CheckinStatus } from '@classplus/db';
 import { RealtimePublisher } from '../realtime/realtime.publisher';
 import { PrismaService } from '../../prisma/prisma.service';
 import { resolvePersonalCode } from './checkin.personal-code';
+import { directionLabel } from './checkin.mask';
 import { randomToken } from '../../common/crypto';
 import { ActivityRosterService } from '../activity/roster.service';
 import { ActivityService } from '../activity/activity.service';

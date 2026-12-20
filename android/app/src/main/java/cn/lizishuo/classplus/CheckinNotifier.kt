@@ -973,28 +973,11 @@ object CheckinNotifier {
     )
 
     /** 区间进度（0–100）。区间无效返回 null，让渲染侧隐藏进度条 */
-    private fun windowProgress(startMs: Long, endMs: Long): Int? {
-        val total = endMs - startMs
-        if (total <= 0L) return null
-        val elapsed = (System.currentTimeMillis() - startMs).coerceIn(0L, total)
-        return ((elapsed.toDouble() / total) * 100).roundToInt().coerceIn(0, 100)
-    }
+    private fun windowProgress(startMs: Long, endMs: Long): Int? =
+        TimeFormatUtils.windowProgress(startMs, endMs)
 
     /** ISO-8601 → 毫秒。失败返回 null（宁可少显示，也不要显示错的倒计时） */
-    private fun parseIso(raw: String?): Long? {
-        if (raw.isNullOrBlank()) return null
-        return try {
-            java.time.Instant.parse(raw).toEpochMilli()
-        } catch (e: Exception) {
-            null
-        }
-    }
+    private fun parseIso(raw: String?): Long? = TimeFormatUtils.parseIso(raw)
 
-    private fun clock(epochMs: Long): String = try {
-        java.time.Instant.ofEpochMilli(epochMs)
-            .atZone(java.time.ZoneId.systemDefault())
-            .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
-    } catch (e: Exception) {
-        ""
-    }
+    private fun clock(epochMs: Long): String = TimeFormatUtils.formatClock(epochMs)
 }

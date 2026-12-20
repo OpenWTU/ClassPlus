@@ -1,6 +1,7 @@
 import { Suspense, lazy, type ComponentType } from 'react';
 import { Link, Outlet, createRootRoute, createRoute, createRouter } from '@tanstack/react-router';
 import { AppShell } from '@/components/AppShell';
+import { RouteErrorBoundary } from '@/components/RouteErrorBoundary';
 import { buttonClass } from '@/components/ui/button';
 
 /* -------------------------------------------------------------------------- */
@@ -27,9 +28,11 @@ function lazyRoute<P extends Record<string, unknown>>(
   const LazyComp = lazy(async () => ({ default: await loader() }));
   return function LazyRouteWrapper(props: P) {
     return (
-      <Suspense fallback={<RouteFallback />}>
-        <LazyComp {...props} />
-      </Suspense>
+      <RouteErrorBoundary>
+        <Suspense fallback={<RouteFallback />}>
+          <LazyComp {...props} />
+        </Suspense>
+      </RouteErrorBoundary>
     );
   };
 }

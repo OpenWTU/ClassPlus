@@ -20,20 +20,60 @@ export interface RateLimitRule {
   max: number;
 }
 
-interface Bucket {
+export interface RateLimitBucket {
   windowStart: number;
   currentCount: number;
   prevCount: number;
+}
+
+/**
+ * 可插拔限流存储接口。
+ * 默认使用单进程内存 Map，多实例部署时可实现此接口切换至 Redis。
+ */
+export interface RateLimitStore {
+  readonly size: number;
+  get(key: string): RateLimitBucket | undefined;
+  set(key: string, bucket: RateLimitBucket): void;
+  delete(key: string): boolean;
+  entries(): IterableIterator<[string, RateLimitBucket]>;
+}
+
+export class InMemoryRateLimitStore implements RateLimitStore {
+  private readonly map = new Map<string, RateLimitBucket>();
+
+  get size(): number {
+    return this.map.size;
+  }
+
+  get(key: string): RateLimitBucket | undefined {
+    return this.map.get(key);
+  }
+
+  set(key: string, bucket: RateLimitBucket): void {
+    this.map.set(key, bucket);
+  }
+
+  delete(key: string): boolean {
+    return this.map.delete(key);
+  }
+
+  entries(): IterableIterator<[string, RateLimitBucket]> {
+    return this.map.entries();
+  }
 }
 
 /** 同时跟踪的键数量上限。 */
 const MAX_KEYS = 5000;
 
 export class RateLimiter {
-  private readonly buckets = new Map<string, Bucket>();
+  private readonly buckets: RateLimitStore;
+
+  constructor(store: RateLimitStore = new InMemoryRateLimitStore()) {
+    this.buckets = store;
+  }
 
   /** 计算给定时刻的滑动窗口有效计数 */
-  private effectiveCount(bucket: Bucket, now: number, windowMs: number): number {
+  private effectiveCount(bucket: RateLimitBucket, now: number, windowMs: number): number {
     const elapsed = now - bucket.windowStart;
     if (elapsed < 0) return bucket.currentCount;
     if (elapsed >= windowMs * 2) return 0;

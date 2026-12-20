@@ -6,6 +6,24 @@ on:
   pull_request:
 
 jobs:
+  static-guards:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Check version sync
+        run: python3 scripts/check-version-sync.py
+      - name: Check Kotlin comments
+        run: python3 scripts/check-kotlin-comments.py
+      - name: Check Glance widgets
+        run: python3 scripts/check-widget-glance.py
+      - name: Check Android concurrency & compliance
+        run: python3 scripts/check-android-concurrency.py
+      - name: Syntax-check Service Worker
+        run: node --check apps/web/public/sw.js
+
   check:
     runs-on: ubuntu-latest
     steps:
@@ -22,3 +40,5 @@ jobs:
       - run: pnpm -r --filter=./packages/* build
       - run: pnpm --filter @classplus/api test
       - run: pnpm --filter @classplus/web lint
+      - run: node apps/web/scripts/test-checkin-pure.mjs
+      - run: node apps/web/scripts/test-capability.mjs

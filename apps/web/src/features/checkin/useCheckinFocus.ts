@@ -41,35 +41,8 @@ import type {
   TodoItem,
 } from './types';
 
-/** 页面的全部形态（设计规格里的 15 个态合并了 closed / error 的对外表现） */
-export type FocusPhase =
-  | 'resolving'
-  | 'idle'
-  | 'waiting'
-  | 'needs-permission'
-  | 'locating'
-  | 'signing'
-  | 'done'
-  | 'done-out'
-  | 'needs-qr'
-  | 'manual'
-  | 'outside-fence'
-  /**
-   * 已批假：结论卡不再给签到按钮。
-   *
-   * 单独一态而不是复用 `nothing` —— 页面要能明说
-   * 「已请假，无需签到」，否则服务端已经批了假，界面却像什么都没发生。
-   */
-  | 'on-leave'
-  | 'nothing'
-  | 'closed'
-  | 'error';
-
-export interface FocusNotice {
-  kind: 'error' | 'closed';
-  title: string;
-  message: string;
-}
+import { asNumber, noticeOfGeo, type FocusNotice, type FocusPhase } from './checkinFocusUtils';
+export type { FocusNotice, FocusPhase };
 
 export interface CheckinFocusApi {
   phase: FocusPhase;
@@ -125,28 +98,6 @@ export interface CheckinFocusApi {
   checkout: () => void;
   retry: () => void;
 }
-
-/** 定位失败 → 一句人话（拒绝/非 HTTPS 的文案按设计规格改写，其余复用 `geoFailure`） */
-function noticeOfGeo(failure: GeoFailure): FocusNotice {
-  if (failure.kind === 'denied') {
-    return {
-      kind: 'error',
-      title: '定位权限被关掉了',
-      message: '点地址栏左侧的锁形图标，把「位置」改成允许后重试；也可以让班委代签。',
-    };
-  }
-  if (failure.kind === 'insecure') {
-    return {
-      kind: 'error',
-      title: '浏览器只在 HTTPS 下允许定位',
-      message: '当前地址不是安全连接，定位接口会被浏览器静默拒绝。换成 https 地址打开，或让班委代签。',
-    };
-  }
-  return { kind: 'error', title: failure.title, message: failure.message };
-}
-
-const asNumber = (value: unknown, fallback: number | null): number | null =>
-  typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 
 /**
  * 快照里的 status 是字符串（后端 enum），这里给中文兜底。

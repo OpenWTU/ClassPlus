@@ -1142,20 +1142,8 @@ class MainActivity : AppCompatActivity() {
      * 这条判断很关键：混合类型若误走 Photo Picker，用户想选的 PDF
      * 会**直接看不到**，还以为文件丢了。
      */
-    private fun isImageOnlyRequest(params: WebChromeClient.FileChooserParams): Boolean {
-        val types = try {
-            params.acceptTypes?.filter { it.isNotBlank() } ?: emptyList()
-        } catch (e: Exception) {
-            emptyList()
-        }
-        if (types.isEmpty()) return false
-
-        val imageExt = setOf(".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".heic", ".heif")
-        return types.all { raw ->
-            val t = raw.trim().lowercase()
-            t == "image/*" || t.startsWith("image/") || imageExt.any { t.endsWith(it) }
-        }
-    }
+    private fun isImageOnlyRequest(params: WebChromeClient.FileChooserParams): Boolean =
+        FileChooserHelper.isImageOnlyRequest(params)
 
     /**
      * 从 intent 推导要打开的页面。

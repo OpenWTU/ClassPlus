@@ -19,7 +19,7 @@ const started = Date.now();
  * 防复发：`scripts/check-version-sync.py` 静态比对四处，
  * 发布前跑一次（和 check-remoteviews / check-kotlin-comments 同一批）。
  */
-export const SERVICE_VERSION = '1.3.6';
+export const SERVICE_VERSION = '1.3.7';
 
 @Controller()
 export class HealthController {

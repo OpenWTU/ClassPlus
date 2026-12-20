@@ -102,9 +102,15 @@ export function PageHeader({
 
           担心「按钮折行会把标题挤没」并不成立：这个容器在移动端是 `w-full`，
           本来就在标题下面独占一行。折行只让这一行变高，不会碰标题。
+
+          2026-12-20（视觉检查修复）：
+          `[&>*]:shrink-0` 会把**组合操作容器**（如签到页的
+          「QuickPills + 扫学生码 + 考勤归档」div）也一起钉成 max-content，
+          320/360px 上整行宽 380px 把页面撑出 72/32px 横向滚动。
+          现在只保护直接子级 a/button，组合容器按 flex 默认收缩并在内部换行。
       */}
       {actions ? (
-        <div className="flex w-full min-w-0 flex-wrap items-center gap-2 pb-1 [&>*]:shrink-0 sm:w-auto sm:shrink-0 sm:pb-0">
+        <div className="flex w-full min-w-0 flex-wrap items-center gap-2 pb-1 [&>a]:shrink-0 [&>button]:shrink-0 sm:w-auto sm:shrink-0 sm:pb-0">
           {actions}
         </div>
       ) : null}

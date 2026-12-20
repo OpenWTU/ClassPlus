@@ -86,7 +86,7 @@ export function CheckinPage() {
             : '未选择班级'
         }
         actions={
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
             <QuickPills
               aria-label="签到视图切换"
               value={segment}

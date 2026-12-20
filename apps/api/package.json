@@ -1,6 +1,6 @@
 {
   "name": "@classplus/api",
-  "version": "1.3.5",
+  "version": "1.3.6",
   "private": true,
   "scripts": {
     "build": "tsc -p tsconfig.json",

@@ -81,7 +81,7 @@ export function PushSettingsCard() {
       toast.info('当前环境没有 App 可唤起', 'iOS 请用「添加到主屏幕」，桌面版用网页即可');
       return;
     }
-    toast.info('还没装 App', '装好后再点这个按钮，或直接打开 https://classplus.example.com/download');
+    toast.info('还没装 App', '装好后再点这个按钮，或直接打开 ${window.location.origin}/download');
   }
 
   async function handleCopyLink() {

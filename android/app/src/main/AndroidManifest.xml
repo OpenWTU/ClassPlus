@@ -154,7 +154,7 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
                     android:scheme="https"
-                    android:host="classplus.example.com"
+                    android:host="${appHost}"
                     android:pathPrefix="/app" />
             </intent-filter>
 

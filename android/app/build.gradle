@@ -28,8 +28,8 @@ def appPackage = (project.findProperty('appPackage') ?: 'cn.lizishuo.classplus')
  *   还会被判断为「有新版本」。
  *   1100 同时满足「高于 126」和「以后 1.1.x / 1.2.x 继续单调递增」。
  */
-def appVersionCode = (project.findProperty('appVersionCode') ?: '1135').toString().toInteger()
-def appVersionName = (project.findProperty('appVersionName') ?: '1.3.5').toString()
+def appVersionCode = (project.findProperty('appVersionCode') ?: '1136').toString().toInteger()
+def appVersionName = (project.findProperty('appVersionName') ?: '1.3.6').toString()
 
 /*
  * 对外域名（唯一配置点）：
@@ -44,6 +44,17 @@ def appBaseUrl = (project.findProperty('appBaseUrl')
         ?: System.getenv('APP_BASE_URL')
         ?: 'https://classplus.example.com/').toString().trim()
 if (!appBaseUrl.endsWith('/')) appBaseUrl = appBaseUrl + '/'
+
+/*
+ * App Links 的 host 也由 appBaseUrl 派生，避免和 BASE_URL 写两份对不上：
+ *  - 开源默认 example.com（占位）
+ *  - 生产构建时 -PappBaseUrl=https://<真实域名>/ 自动同步 manifest 的 android:host
+ */
+def appHost = 'classplus.example.com'
+try {
+    def parsed = new URI(appBaseUrl).host
+    if (parsed) appHost = parsed
+} catch (Exception ignored) { }
 
 /*
  * 统一认证（Casdoor）域名。
@@ -76,6 +87,7 @@ android {
         versionCode appVersionCode
         versionName appVersionName
         resourceConfigurations += ['zh', 'en']
+        manifestPlaceholders = [appHost: appHost]
         buildConfigField 'String', 'BASE_URL', "\"${appBaseUrl}\""
         buildConfigField 'String', 'SSO_HOST', "\"${appSsoHost}\""
         /*

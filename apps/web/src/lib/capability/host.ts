@@ -147,9 +147,8 @@ function trustedBridge(): RawNativeBridge | null {
  *
  * ## 为什么不用硬编码
  *
- * 站点的域名随部署环境变（生产 `classplus.example.com`、
- * 测试可能是别的域）。所以从**当前页自身**的 host 推导"本站"：
- * 与 `location.hostname` 完全相等才算。
+ * 站点的域名随部署环境变（不能硬编码某个域）。所以从**当前页自身**推导"本站"：
+ * 宿主必须与当前文档 hostname 相同、且处于 HTTPS 安全上下文，才算本站。
  *
  * 这看起来是循环论证（"自己当然等于自己"），但它的真正用途是：
  * **当页面被导航到第三方域时，`location.hostname` 会变**，
@@ -163,8 +162,11 @@ function isSiteOrigin(hostname: string): boolean {
   if (!hostname) return false;
   // IP 直连（开发/内网）也允许，但要求是回环地址
   if (/^(127\.0\.0\.1|localhost|\[::1\])$/i.test(hostname)) return true;
-  // 生产域名必须至少三段且以本站主域结尾
-  return /\.example\.com$/i.test(hostname) || hostname === 'example.com';
+  if (typeof window === 'undefined') return false;
+  const loc = window.location;
+  if (!loc || loc.hostname !== hostname) return false;
+  // 必须 HTTPS（或浏览器判定的安全上下文），拒绝 file://、data:、明文外域等
+  return loc.protocol === 'https:' || window.isSecureContext === true;
 }
 
 /* -------------------------------------------------------------------------- */

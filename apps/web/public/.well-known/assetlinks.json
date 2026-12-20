@@ -1,11 +1,13 @@
 [
   {
-    "relation": ["delegate_permission/common.handle_all_urls"],
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
     "target": {
       "namespace": "android_app",
       "package_name": "cn.lizishuo.classplus",
       "sha256_cert_fingerprints": [
-        "D1:DE:A6:A6:C8:70:E7:D7:03:48:8C:33:6D:C7:6A:C6:9E:3F:2F:85:3B:D2:76:D8:D8:F3:1A:08:CF:25:FC:81"
+        "36:DE:E5:CF:B7:C3:6E:BB:B0:3A:57:BD:58:C2:FC:89:B7:2D:AD:AF:E6:F9:51:9F:E8:2A:45:2A:B7:D0:59:7E"
       ]
     }
   }

@@ -6,7 +6,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 /**
@@ -174,17 +174,17 @@ class CheckinAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val pending = goAsync()
         val app = context.applicationContext
-        Thread {
+        AppScope.io.launch {
             try {
                 AppState.init(app)
                 TokenStore.init(app)
                 WorkerLog.add(app, "alarm: 到点触发")
-                runBlocking { CheckinNotifier.refresh(app) }
+                CheckinNotifier.refresh(app)
             } catch (e: Exception) {
                 WorkerLog.add(app, "alarm: 触发失败 ${e.message}")
             } finally {
                 pending.finish()
             }
-        }.start()
+        }
     }
 }

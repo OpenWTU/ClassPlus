@@ -10,7 +10,6 @@ import {
 import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import * as fsp from 'node:fs/promises';
-import * as os from 'node:os';
 import * as path from 'node:path';
 import { Prisma } from '@classplus/db';
 import type { AuthContext, FileSpace } from '@classplus/shared';
@@ -35,85 +34,26 @@ import { loadAclMap, matchAcl, resolveAccessWithAcl } from './file.acl';
 import { pathWithAncestors, withFilePathLocks } from './file-lock';
 import type { FileTarget, ListQuery, UploadInitInput } from './file.schemas';
 
-/** 单文件上限 2 GiB（对齐 drive MAX_DOC_SIZE） */
-const MAX_OBJECT_BYTES = 2 * 1024 * 1024 * 1024;
-const MIN_CHUNK = 256 * 1024;
-const MAX_CHUNK = 16 * 1024 * 1024;
-/** 单片硬上限（控制器读原始 body 时复用） */
-export const MAX_CHUNK_BYTES = MAX_CHUNK;
-/** 上传会话 TTL：24h 未 complete 视为过期 */
-const SESSION_TTL_MS = 24 * 3600 * 1000;
-/** 编辑锁默认 TTL：30 分钟（drive §2 是 30min TTL / 30s 心跳） */
-const LOCK_TTL_MS = 30 * 60 * 1000;
+import {
+  chunkCountOf,
+  chunkPathOf,
+  isDocumentLike,
+  LOCK_TTL_MS,
+  MAX_CHUNK,
+  MAX_CHUNK_BYTES,
+  MAX_OBJECT_BYTES,
+  MIN_CHUNK,
+  receivedChunkIndices,
+  SESSION_TTL_MS,
+  uploadDirOf,
+  type CompleteResult,
+  type FileItem,
+  type InitUploadResult,
+  type ListResult,
+} from './file-upload.helpers';
 
-const UPLOAD_ROOT = path.join(os.tmpdir(), 'classplus-uploads');
-
-/**
- * 文档类扩展名：这些走「本地 + 云盘」双备，而不是只留云盘。
- * 覆盖 Office 三件套、WPS 三件套、纯文本与 PDF、以及文档转换常见格式。
- */
-const DOCUMENT_EXTS = new Set([
-  'doc', 'docx', 'xls', 'xlsx', 'xlsm', 'ppt', 'pptx', 'pptm',
-  'txt', 'pdf', 'csv', 'md', 'rtf',
-  'odt', 'ods', 'odp', 'wps', 'et', 'dps',
-  'pages', 'numbers', 'key',
-]);
-
-export function isDocumentLike(fileName: string): boolean {
-  const dot = fileName.lastIndexOf('.');
-  if (dot < 0) return false;
-  return DOCUMENT_EXTS.has(fileName.slice(dot + 1).toLowerCase());
-}
-
-export interface FileItem {
-  id: string | null;
-  name: string;
-  path: string;
-  isDir: boolean;
-  size: number;
-  mime: string | null;
-  updatedAt: string | null;
-  lockedBy: string | null;
-  /** 条目所有者学号（后端合成目录为 null），前端据此展示/门控 */
-  ownerSno: string | null;
-  /** 服务端按当前用户与子树归属算出的可删除判定，前端只用它门控按钮 */
-  canDelete: boolean;
-  /**
-   * 当前版本号。>1 说明这个路径被重复上传过、旧版还留在 file_version 里。
-   * 列表带上它，前端才能只在「有多版」的文件上显示版本入口，而不是每个文件都挂一个。
-   */
-  currentVer: number;
-}
-
-export interface ListResult {
-  classCode: string;
-  space: FileSpace;
-  path: string;
-  items: FileItem[];
-  /**
-   * 当前用户能否看这些文件的内容（下载/预览/版本）。
-   * 班务区对同学为 false —— 文件名可见，内容不可见，前端据此隐藏下载按钮。
-   */
-  canReadContent: boolean;
-}
-
-export interface InitUploadResult {
-  uploadId: string;
-  chunkSize: number;
-  total: number;
-  received: number[];
-  classCode: string;
-  space: FileSpace;
-  path: string;
-}
-
-export interface CompleteResult {
-  id: string;
-  path: string;
-  size: number;
-  sha256: string;
-  version: number;
-}
+export { isDocumentLike, MAX_CHUNK_BYTES };
+export type { CompleteResult, FileItem, InitUploadResult, ListResult };
 
 @Injectable()
 export class FileService {
@@ -270,19 +210,15 @@ export class FileService {
   // =====================================================================
 
   private uploadDir(uploadId: string): string {
-    const safe = assertUploadId(uploadId);
-    return path.join(UPLOAD_ROOT, safe);
+    return uploadDirOf(uploadId);
   }
 
   private chunkPath(uploadId: string, index: number): string {
-    if (!Number.isInteger(index) || index < 0) {
-      throw new BadRequestException({ code: 'bad_index', message: '分片序号非法' });
-    }
-    return path.join(this.uploadDir(uploadId), String(index));
+    return chunkPathOf(uploadId, index);
   }
 
   private chunkCount(totalSize: number, chunkSize: number): number {
-    return Math.max(1, Math.ceil(totalSize / chunkSize));
+    return chunkCountOf(totalSize, chunkSize);
   }
 
   private async loadSession(ctx: AuthContext, uploadId: string) {
@@ -301,16 +237,8 @@ export class FileService {
     return session;
   }
 
-  private async receivedIndices(uploadId: string): Promise<number[]> {
-    try {
-      const names = await fsp.readdir(this.uploadDir(uploadId));
-      return names
-        .filter((n) => /^\d{1,7}$/.test(n))
-        .map((n) => Number(n))
-        .sort((a, b) => a - b);
-    } catch {
-      return [];
-    }
+  private receivedIndices(uploadId: string): Promise<number[]> {
+    return receivedChunkIndices(uploadId);
   }
 
   private async dropSession(uploadId: string): Promise<void> {

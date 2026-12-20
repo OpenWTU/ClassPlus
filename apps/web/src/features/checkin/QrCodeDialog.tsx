@@ -57,6 +57,18 @@ export interface QrCodeDialogProps {
  * - 每次打开都重新签发（`staleTime/gcTime = 0`），token 是限次 + 过期的；
  * - 倒计时到 0 后禁用展示并提示重新生成（后端 `token_expired` 才是最终裁决）。
  */
+
+/** 净化后端返回的二维码 SVG，防御潜在脚本、事件属性或外链注入 */
+function sanitizeSvg(raw: string): string {
+  const trimmed = raw.trim();
+  if (!/^<svg[\s>]/i.test(trimmed)) return '';
+  return trimmed
+    .replace(/<(script|foreignObject|iframe|object|embed)[\s\S]*?<\/\1>/gi, '')
+    .replace(/<(script|foreignObject|iframe|object|embed)[^>]*\/?>/gi, '')
+    .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/(href|xlink:href)\s*=\s*["']\s*javascript:[^"']*["']/gi, '');
+}
+
 export function QrCodeDialog({
   open,
   onOpenChange,
@@ -149,7 +161,7 @@ export function QrCodeDialog({
                 // 后端 SVG 带固定 width/height，这里强制等比缩放到容器宽度
                 className="rounded-card bg-white p-3 shadow-card [&>svg]:block [&>svg]:h-auto [&>svg]:w-full"
                 // 后端直出的 SVG 字符串，无需再经 DOM 解析
-                dangerouslySetInnerHTML={{ __html: qrQuery.data.svg }}
+                dangerouslySetInnerHTML={{ __html: sanitizeSvg(qrQuery.data.svg) }}
               />
               {expired ? (
                 <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 rounded-card bg-black/55 text-center text-white">

@@ -30,7 +30,7 @@ object KeepAwakeScheduler {
         put("notificationsGranted", NotifyHelper.canNotify(context))
         put("hasSession", TokenStore.hasSession())
         put("presenceRunning", PresenceCollector.isRunning())
-        put("accessibilityEnabled", KeepAliveAccessibilityService.isEnabled(context))
+        put("accessibilityEnabled", false)
         put("exactAlarmGranted", CheckinAlarm.canScheduleExact(context))
     }
 }

@@ -1,5 +1,7 @@
 package cn.lizishuo.classplus
 
+import kotlinx.coroutines.launch
+
 import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
@@ -384,21 +386,19 @@ object PresenceCollector {
             put("deviceId", AppInfo.deviceId(context))
         }
 
-        Thread {
+        val app = context.applicationContext
+        AppScope.io.launch {
             try {
-                // flush() 不是 suspend，所以在这里用 runBlocking 把它桥接过去
-                val ack = kotlinx.coroutines.runBlocking {
-                    ApiClient.postJson(context, "/api/checkin/presence", payload)
-                } ?: return@Thread
+                val ack = ApiClient.postJson(app, "/api/checkin/presence", payload) ?: return@launch
                 val confidence = ack.optInt("confidence", 0)
                 // 置信度够高时通知一次（每窗口只通知一次，靠时间戳去重）
                 if (ack.optBoolean("suggestCheckin", false)) {
-                    NotifyHelper.maybeSuggestCheckin(context, a.activityId, a.windowKind, confidence)
+                    NotifyHelper.maybeSuggestCheckin(app, a.activityId, a.windowKind, confidence)
                 }
             } catch (e: Exception) {
-                WorkerLog.add(context, "presence: 上报失败 ${e.message}")
+                WorkerLog.add(app, "presence: 上报失败 ${e.message}")
             }
-        }.start()
+        }
     }
 
     /* ------------------------------------------------------------------ 工具 */

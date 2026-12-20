@@ -1,5 +1,7 @@
 package cn.lizishuo.classplus
 
+import kotlinx.coroutines.launch
+
 import android.Manifest
 import android.content.ContentUris
 import android.content.ContentValues
@@ -66,20 +68,19 @@ object CalendarSync {
      */
     fun syncNow(context: Context, manual: Boolean) {
         if (!isEnabled(context) || !hasPermission(context)) return
-        Thread {
+        val app = context.applicationContext
+        AppScope.io.launch {
             try {
-                val json = kotlinx.coroutines.runBlocking {
-                    ApiClient.getJson(context, "/api/timetable")
-                } ?: return@Thread
+                val json = ApiClient.getJson(app, "/api/timetable") ?: return@launch
                 // `/api/timetable` 返回的是 `{ days: [{ date, slots: [...] }] }`，
                 // 每天一组的整周课表；每节课的字段是 `name` + `timeText`（没有
                 // 顶层 slots，也没有 startMs/endMs）。原来的读法恒为 null，
                 // 日历同步从未真正写入过任何一节课。
-                val days = json.optJSONArray("days") ?: return@Thread
+                val days = json.optJSONArray("days") ?: return@launch
                 val calendarId = ensureCalendar(context)
                 if (calendarId <= 0) {
                     WorkerLog.add(context, "calendar: 无法创建本地日历")
-                    return@Thread
+                    return@launch
                 }
                 var written = 0
                 for (d in 0 until days.length()) {
@@ -98,7 +99,7 @@ object CalendarSync {
             } catch (e: Exception) {
                 WorkerLog.add(context, "calendar: 同步失败 ${e.message}")
             }
-        }.start()
+        }
     }
 
     /** 找一个自己的本地日历，没有就建一个 */

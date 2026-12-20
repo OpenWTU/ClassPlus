@@ -80,7 +80,7 @@ class JsBridge(private val activity: MainActivity) {
         put("realtimeConnected", AppState.wsConnected)
         put("keepAwake", KeepAwakeScheduler.isActive(context))
         put("exactAlarm", CheckinAlarm.canScheduleExact(context))
-        put("accessibilityEnabled", KeepAliveAccessibilityService.isEnabled(context))
+        put("accessibilityEnabled", false)
         put("calendarGranted", CalendarSync.hasPermission(context))
         put("insecureStorage", TokenStore.isInsecure())
     }.toString()
@@ -353,8 +353,7 @@ class JsBridge(private val activity: MainActivity) {
     }
 
     @JavascriptInterface
-    fun isAccessibilityEnabled(): Boolean =
-        activity.isTrustedPage() && KeepAliveAccessibilityService.isEnabled(context)
+    fun isAccessibilityEnabled(): Boolean = false
 
     /* ==================================================================== 日历 */
 

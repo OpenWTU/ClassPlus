@@ -8,6 +8,8 @@ import { LOGIN_ACCOUNT_RULE, LOGIN_IP_RULE, RateLimiter } from '../common/rate-l
 
 /** 工作区上下文短缓存：1 核机器上避免每请求 3 次查询；角色变更最迟 5 秒生效 */
 const CTX_TTL_MS = 5000;
+/** 上下文缓存上限：防止长期运行实例下内存无限增长 */
+const MAX_CTX_CACHE = 2000;
 
 /** Casdoor 回源限流窗口与上限（同一学号） */
 const CASDOOR_RULE = { windowMs: 5 * 60_000, max: 6 };
@@ -543,7 +545,10 @@ export class AuthService {
   async buildContext(personId: bigint, useCache = true): Promise<AuthContext> {
     const key = String(personId);
     const hit = this.cache.get(key);
-    if (useCache && hit && Date.now() - hit.at < CTX_TTL_MS) return hit.ctx;
+    if (hit) {
+      if (useCache && Date.now() - hit.at < CTX_TTL_MS) return hit.ctx;
+      if (Date.now() - hit.at >= CTX_TTL_MS) this.cache.delete(key);
+    }
 
     const person = await this.prisma.person.findUnique({
       where: { id: personId },
@@ -660,7 +665,7 @@ export class AuthService {
       platform,
       grants: liveGrants.map((g) => ({ role: g.role, scopeType: g.scopeType, scopeId: g.scopeId })),
     };
-    this.cache.set(key, { at: Date.now(), ctx });
+    this.setCachedContext(key, ctx);
     return ctx;
   }
 
@@ -675,6 +680,20 @@ export class AuthService {
       select: { personId: true, disabledAt: true },
     });
     return Boolean(account && account.personId === personId && !account.disabledAt);
+  }
+
+  private setCachedContext(key: string, ctx: AuthContext) {
+    const now = Date.now();
+    if (this.cache.size >= MAX_CTX_CACHE && !this.cache.has(key)) {
+      for (const [k, entry] of this.cache) {
+        if (now - entry.at >= CTX_TTL_MS) this.cache.delete(k);
+      }
+      if (this.cache.size >= MAX_CTX_CACHE) {
+        const oldest = this.cache.keys().next().value;
+        if (oldest !== undefined) this.cache.delete(oldest);
+      }
+    }
+    this.cache.set(key, { at: now, ctx });
   }
 
   invalidate(personId: bigint | string) {

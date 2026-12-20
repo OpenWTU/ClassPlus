@@ -425,30 +425,29 @@ class MainActivity : AppCompatActivity() {
             if (prefs.getString(KEY_NOTIFY_STATE, null) == state) return
             prefs.edit().putString(KEY_NOTIFY_STATE, state).apply()
 
-            Thread {
+            val app = applicationContext
+            AppScope.io.launch {
                 try {
-                    kotlinx.coroutines.runBlocking {
-                        ApiClient.reportLog(
-                            org.json.JSONObject().apply {
-                                put("kind", "notify_state")
-                                put("message", if (canNotify) "通知可用" else "通知不可用")
-                                put("appVersionCode", AppInfo.versionCode(this@MainActivity))
-                                put("deviceId", AppInfo.deviceId(this@MainActivity))
-                                put("hostKind", "android_shell")
-                                put(
-                                    "detail",
-                                    org.json.JSONObject().apply {
-                                        put("canNotify", canNotify)
-                                        put("permissionGranted", granted)
-                                    },
-                                )
-                            },
-                        )
-                    }
+                    ApiClient.reportLog(
+                        org.json.JSONObject().apply {
+                            put("kind", "notify_state")
+                            put("message", if (canNotify) "通知可用" else "通知不可用")
+                            put("appVersionCode", AppInfo.versionCode(app))
+                            put("deviceId", AppInfo.deviceId(app))
+                            put("hostKind", "android_shell")
+                            put(
+                                "detail",
+                                org.json.JSONObject().apply {
+                                    put("canNotify", canNotify)
+                                    put("permissionGranted", granted)
+                                },
+                            )
+                        },
+                    )
                 } catch (_: Exception) {
                     /* 上报失败不影响启动 */
                 }
-            }.start()
+            }
         } catch (_: Exception) {
             /* 取不到状态就不报 */
         }
@@ -1110,22 +1109,19 @@ class MainActivity : AppCompatActivity() {
         // 消费掉，避免下次 onNewIntent 复用同一个 intent 时误判
         intent?.removeExtra(EXTRA_NOTICE_ID)
 
-        // 注意：Thread lambda 里的 `this` 是 Thread 实例，必须用 outer 限定
-        val host = this
-        Thread {
+        val app = applicationContext
+        AppScope.io.launch {
             try {
                 val body = org.json.JSONObject().put("upToId", noticeId.toString())
-                val res = kotlinx.coroutines.runBlocking {
-                    ApiClient.postJson(host, "/api/notices/mark-read", body)
-                }
+                val res = ApiClient.postJson(app, "/api/notices/mark-read", body)
                 WorkerLog.add(
-                    host,
+                    app,
                     if (res != null) "已读: 通知到 $noticeId 已标记" else "已读: 标记失败（稍后网页会补）",
                 )
             } catch (e: Exception) {
-                WorkerLog.add(host, "已读: 异常 ${e.message}")
+                WorkerLog.add(app, "已读: 异常 ${e.message}")
             }
-        }.start()
+        }
     }
 
     /** 最近一次已标记的通知 id，避免重复请求 */
@@ -1177,68 +1173,11 @@ class MainActivity : AppCompatActivity() {
      *
      * 任何一条不满足就回首页，不做"尽力兼容"——这里宁可按最严处理。
      */
-    private fun targetUrl(from: Intent?): String {
-        /*
-          三个来源，优先级从高到低：
+    private fun targetUrl(from: Intent?): String =
+        DeepLinkRouter.targetUrl(from, BASE_URL, EXTRA_OPEN_PATH, IN_APP_HOSTS)
 
-            1. 深链 Uri（`classplus://open?path=/signup` 或 `https://…/app/signup`）
-            2. 通知携带的 `open_path` extra
-            3. 都没有 → 首页
-
-          深链排在 extra 前面，因为「用户明确点了某个链接」比「通知里附带的默认落点」
-          更能代表意图。
-        */
-        val deepPath = pathFromDeepLink(from?.data)
-        val raw = deepPath ?: from?.getStringExtra(EXTRA_OPEN_PATH)?.trim().orEmpty()
-        if (raw.isEmpty()) return BASE_URL
-
-        val safe = raw.filter { it.code in 0x21..0x7E || it.code > 0x7F }.trim()
-        val looksRelative = safe.startsWith("/") &&
-            !safe.startsWith("//") &&
-            !safe.contains("://")
-        if (!looksRelative) {
-            return BASE_URL
-        }
-        return BASE_URL.trimEnd('/') + safe
-    }
-
-    /**
-     * 从深链 Uri 里取出相对路径。
-     *
-     * 支持两种形式，与 `AndroidManifest.xml` 的两个 intent-filter 一一对应：
-     *
-     * ```
-     * classplus://open?path=/signup          →  /signup
-     * https://classplus.example.com/app/signup  →  /signup
-     * ```
-     *
-     * ## 为什么这里要自己拼路径，而不是直接用 uri.path
-     *
-     * `https://…/app/signup` 的 `uri.path` 是 `/app/signup` ——
-     * 直接拿去加载会 404，因为网页里没有 `/app` 这个路由。
-     * 所以要把 `/app` 前缀剥掉，还原成站内真实路由。
-     *
-     * ## 安全
-     *
-     * 只接受**站内相对路径**：必须 `/` 开头、不能是 `//`（协议相对 URL）、
-     * 不能带 `://`。否则外部可以用 `classplus://open?path=https://evil.com`
-     * 把壳当成任意网页的浏览器 —— 那是真的能被钓鱼利用的洞。
-     */
-    private fun pathFromDeepLink(uri: Uri?): String? {
-        if (uri == null) return null
-        return when {
-            uri.scheme == "classplus" -> {
-                val raw = uri.getQueryParameter("path")?.trim().orEmpty()
-                raw.ifBlank { null }
-            }
-            uri.scheme == "https" && IN_APP_HOSTS.contains(uri.host.orEmpty()) -> {
-                val full = uri.path.orEmpty()
-                val inner = full.removePrefix("/app")
-                if (inner.isEmpty()) "/" else inner
-            }
-            else -> null
-        }
-    }
+    private fun pathFromDeepLink(uri: Uri?): String? =
+        DeepLinkRouter.pathFromDeepLink(uri, IN_APP_HOSTS)
 
     /* ------------------------------------------------------------- 安全区 / 前台 */
 
@@ -1261,40 +1200,7 @@ class MainActivity : AppCompatActivity() {
      * 写死任何一个，另一半场景下就看不见图标。
      */
     private fun applySystemBars() {
-        /**
-         * 用**页面主题**而不是系统主题决定图标明暗。
-         *
-         * `pageDark` 由网页通过桥的 `setColorScheme` 告知，并持久化 ——
-         * 冷启动那一瞬还没拿到网页的值，就用上次记住的，
-         * 避免"先亮后暗"跳一下。
-         */
-        val dark = pageDark ?: lastKnownPageDark() ?: isSystemDark()
-
-        /**
-         * 关掉系统给透明系统栏加的半透明遮罩（对比度强制）。
-         *
-         * 只对 **API 29–34** 需要手动关：从 API 35（Android 15）起这两个
-         * 属性被废弃，系统在 edge-to-edge 下不再叠加遮罩，再调只是空操作。
-         * 所以这里加版本上界，而不是留一条对着新系统刷 deprecation 的代码。
-         */
-        if (Build.VERSION.SDK_INT in 29..34) {
-            @Suppress("DEPRECATION")
-            window.isStatusBarContrastEnforced = false
-            @Suppress("DEPRECATION")
-            window.isNavigationBarContrastEnforced = false
-        }
-        @Suppress("DEPRECATION")
-        run {
-            window.statusBarColor = Color.TRANSPARENT
-            window.navigationBarColor = Color.TRANSPARENT
-        }
-
-        val controller = WindowCompat.getInsetsController(window, window.decorView)
-        controller.isAppearanceLightStatusBars = !dark
-        controller.isAppearanceLightNavigationBars = !dark
-
-        // WebView 自身背景透明，否则暗色模式下会先闪一下白底
-        if (::webView.isInitialized) webView.setBackgroundColor(Color.TRANSPARENT)
+        SystemBarsHelper.apply(this, pageDark, if (::webView.isInitialized) webView else null)
     }
 
     /** 网页当前主题（null = 还没收到网页的通知） */
@@ -1308,24 +1214,13 @@ class MainActivity : AppCompatActivity() {
      */
     fun applyColorSchemeFromPage(dark: Boolean) {
         pageDark = dark
-        getSharedPreferences("cp_app", MODE_PRIVATE).edit()
-            .putBoolean("last_page_dark", dark).apply()
+        SystemBarsHelper.savePageDark(this, dark)
         runOnUiThread { applySystemBars() }
     }
 
-    private fun lastKnownPageDark(): Boolean? {
-        val prefs = getSharedPreferences("cp_app", MODE_PRIVATE)
-        // 没存过就返回 null（交给系统判断），不要默认 false ——
-        // 默认 false 会让暗色用户在冷启动时先看到一帧深色图标
-        if (!prefs.contains("last_page_dark")) return null
-        return prefs.getBoolean("last_page_dark", false)
-    }
+    private fun lastKnownPageDark(): Boolean? = SystemBarsHelper.lastKnownPageDark(this)
 
-    /** 系统当前是否处于暗色模式 */
-    private fun isSystemDark(): Boolean {
-        val mode = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
-        return mode == Configuration.UI_MODE_NIGHT_YES
-    }
+    private fun isSystemDark(): Boolean = SystemBarsHelper.isSystemDark(this)
 
     /**
      * 系统切暗色/亮色。
@@ -1456,11 +1351,9 @@ class MainActivity : AppCompatActivity() {
         return isTrustedHost(host)
     }
 
-    private fun isTrustedHost(host: String): Boolean =
-        IN_APP_HOSTS.any { host == it || host.endsWith(".$it") }
+    private fun isTrustedHost(host: String): Boolean = DeepLinkRouter.isTrustedHost(host, IN_APP_HOSTS)
 
-    private fun isSsoHost(host: String): Boolean =
-        SSO_NAV_HOSTS.any { host == it || host.endsWith(".$it") }
+    private fun isSsoHost(host: String): Boolean = DeepLinkRouter.isSsoHost(host, SSO_NAV_HOSTS)
 
     /**
      * 给桥/下载器用的 WebView 引用（它们要能在 UI 线程跑 JS）。

@@ -132,10 +132,9 @@ class RealtimeClient {
 
     const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
     const url = new URL(`${scheme}://${window.location.host}${WS_PATH}`);
-    url.searchParams.set('token', token);
     /*
-      resumeFrom 让服务端把漏掉的事件补发过来。没有它，
-      断线后只能靠"全量重拉"，那正是旧实现退回 60 秒轮询的原因。
+      安全加固：不再把 JWT 放进 URL query（防止进入 Nginx access log 与代理历史），
+      改为握手后在首帧 hello 里发送 token 与 resumeFrom。
     */
     if (this.seq > 0) url.searchParams.set('resumeFrom', String(this.seq));
 
@@ -152,8 +151,8 @@ class RealtimeClient {
       this.backoff = BACKOFF_MIN_MS;
       this.setState('open');
       this.startPing();
-      /* 首帧 hello 兜一次 resume（握手 query 可能被中间层改写） */
-      this.send({ v: REALTIME_PROTOCOL_VERSION, type: 'hello', resumeFrom: this.seq });
+      /* 首帧 hello 携带鉴权 token 与 resumeFrom，避免 JWT 暴露在 URL query 中 */
+      this.send({ v: REALTIME_PROTOCOL_VERSION, type: 'hello', token, resumeFrom: this.seq });
     };
 
     socket.onmessage = (ev) => this.onFrame(ev.data);

@@ -29,7 +29,7 @@
     <string name="widget_title_placeholder">今天没有课</string>
     <string name="widget_time_placeholder">--:--</string>
     <string name="widget_detail_placeholder">点下方按钮查看课表</string>
-    <string name="widget_status_placeholder">暂无签到安排</string>
+    <string name="widget_status_placeholder">暂无安排</string>
     <string name="widget_action_placeholder">查看</string>
     <string name="widget_button_timetable">课表</string>
     <string name="widget_link_timetable">课表 ›</string>

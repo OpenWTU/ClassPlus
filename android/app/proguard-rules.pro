@@ -25,6 +25,13 @@
 -keep public class * extends androidx.glance.appwidget.GlanceAppWidget
 -keep public class * extends androidx.glance.appwidget.GlanceAppWidgetReceiver
 
+# 2.3 WorkManager 通过反射实例化 InputMerger（默认 OverwritingInputMerger；
+#     合并输入时实例化 ArrayCreatingInputMerger）。R8 删掉无参构造会让
+#     AsyncRequestWorker（Glance 小组件更新）直接失败、桌面卡片永远停在加载中。
+-keep class * extends androidx.work.InputMerger { <init>(); }
+-keep class androidx.work.OverwritingInputMerger { *; }
+-keep class androidx.work.ArrayCreatingInputMerger { *; }
+
 # 2.5 Room 数据库实现类由反射实例化（WorkManager 的 WorkDatabase_Impl）：
 #     R8 会把无参构造当无用代码删掉，导致启动时 WorkManagerInitializer 崩
 -keep class * extends androidx.room.RoomDatabase { <init>(); }

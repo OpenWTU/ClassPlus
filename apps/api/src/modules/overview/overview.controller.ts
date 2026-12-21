@@ -4,8 +4,10 @@ import { ZodPipe } from '../../common/zod.pipe';
 import type { AuthContext } from '@classplus/shared';
 import { OverviewService } from './overview.service';
 import {
+  digestQuerySchema,
   meAttendanceQuerySchema,
   overviewQuerySchema,
+  type DigestQuery,
   type MeAttendanceQuery,
   type OverviewQuery,
 } from './overview.dto';
@@ -28,6 +30,22 @@ export class OverviewController {
     @Ctx() ctx: AuthContext,
   ) {
     return this.overviews.overview(query, ctx);
+  }
+
+
+  /** GET /api/overview/digest?classCode=20260001&days=7 —— 周期复盘报告 */
+  @Get('overview/digest')
+  digest(
+    @Query(new ZodPipe(digestQuerySchema)) query: DigestQuery,
+    @Ctx() ctx: AuthContext,
+  ) {
+    return this.overviews.digest(query, ctx);
+  }
+
+  /** GET /api/overview/cross-class —— 跨班 / 辅导员聚合总览 */
+  @Get('overview/cross-class')
+  crossClass(@Ctx() ctx: AuthContext) {
+    return this.overviews.crossClass(ctx);
   }
 
   /** GET /api/me/attendance?classCode= —— 我的出勤率（学生本人） */

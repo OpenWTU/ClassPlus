@@ -36,16 +36,20 @@ import {
 import type { DayBlock } from '@/features/timetable/meta';
 import { PeriodsDialog } from '@/features/timetable/PeriodsDialog';
 import { SlotDialog } from '@/features/timetable/SlotDialog';
+import { IcsSubscribeDialog } from '@/features/timetable/IcsSubscribeDialog';
 import { TermDialog } from '@/features/timetable/TermDialog';
 import { TimetableGrid } from '@/features/timetable/TimetableGrid';
 import { TimetableMobile } from '@/features/timetable/TimetableMobile';
 import { errorMessage } from '@/lib/api';
 import { useAuth, useClassCode } from '@/lib/auth';
+import { caps } from '@/lib/capability';
+import { formatCacheAge, loadOfflineCache, saveOfflineCache } from '@/lib/offline-cache';
+import type { TimetableWeek } from '@/features/timetable/types';
 
 /** 课表 `/timetable`（全端响应式重构版） */
 export function TimetablePage() {
   const classCode = useClassCode();
-  const { canManage, hasRole, currentWorkspace } = useAuth();
+  const { user, canManage, hasRole, currentWorkspace } = useAuth();
   const canManageTimetable = canManage || hasRole(['class_officer', 'class_admin']);
   const toast = useToast();
 
@@ -60,6 +64,7 @@ export function TimetablePage() {
   const [preset, setPreset] = useState<{ weekday: number; startPeriod: number } | null>(null);
   const [periodsOpen, setPeriodsOpen] = useState(false);
   const [termOpen, setTermOpen] = useState(false);
+  const [icsOpen, setIcsOpen] = useState(false);
 
   useEffect(() => {
     setWeekOffset(0);
@@ -90,7 +95,21 @@ export function TimetablePage() {
     refetchInterval: 60_000,
   });
 
-  const week = weekQuery.data;
+  // 缓存按用户隔离：同一设备换账号/退出登录后不会读到上一个人的离线数据
+  const cacheKey =
+    classCode && user?.sno ? `timetable:${user.sno}:${classCode}:${weekParam ?? 'cur'}` : null;
+  useEffect(() => {
+    if (cacheKey && weekQuery.data) {
+      saveOfflineCache(cacheKey, weekQuery.data);
+      caps.widgets.refreshNow();
+    }
+  }, [cacheKey, weekQuery.data]);
+  const offlineFallback = useMemo(
+    () => (cacheKey && weekQuery.isError ? loadOfflineCache<TimetableWeek>(cacheKey) : null),
+    [cacheKey, weekQuery.isError],
+  );
+  const week = weekQuery.data ?? offlineFallback?.data;
+  const usingOfflineCache = Boolean(!weekQuery.data && offlineFallback);
   const canChangeWeek = Boolean(week?.termConfigured) && baseWeek !== null;
   const shownWeekNo =
     typeof week?.week === 'number' ? week.week : weekParam !== null ? weekParam : baseWeek;
@@ -164,7 +183,17 @@ export function TimetablePage() {
             : ''
         }`}
         actions={
-          canManageTimetable ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              leftIcon={<CalendarPlus className="size-3.5" />}
+              disabled={!classCode}
+              onClick={() => setIcsOpen(true)}
+            >
+              日历订阅
+            </Button>
+            {canManageTimetable ? (
             <>
               <Dropdown
                 className="sm:hidden"
@@ -241,7 +270,8 @@ export function TimetablePage() {
                 加课
               </Button>
             </>
-          ) : undefined
+          ) : null}
+          </div>
         }
       />
 
@@ -300,7 +330,7 @@ export function TimetablePage() {
             description="在右上角切换到一个班级工作区后，就能看到该班的课表了。"
           />
         </Card>
-      ) : weekQuery.isError ? (
+      ) : weekQuery.isError && !usingOfflineCache ? (
         <Card className="flex flex-col items-center gap-2 py-10 text-center">
           <p className="text-[13px] font-medium text-fg">课表加载失败</p>
           <p className="max-w-sm text-[12px] text-fg-muted">{errorMessage(weekQuery.error)}</p>
@@ -407,6 +437,19 @@ export function TimetablePage() {
         classCode={classCode}
         periods={periods}
         minPeriods={periodCount}
+      />
+
+      {usingOfflineCache && offlineFallback ? (
+        <InlineNotice tone="warning" title="当前处于离线只读模式">
+          网络暂不可用，正在展示本地缓存的课表快照（更新于 {formatCacheAge(offlineFallback.savedAt)}）。恢复联网后点击刷新即可同步最新调课。
+        </InlineNotice>
+      ) : null}
+
+      <IcsSubscribeDialog
+        open={icsOpen}
+        onOpenChange={setIcsOpen}
+        classCode={classCode}
+        className={currentWorkspace?.name}
       />
 
       <TermDialog

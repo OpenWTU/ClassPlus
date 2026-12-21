@@ -588,3 +588,70 @@ export function bridgeVersion(): number {
   const v = callSync<number>('bridgeVersion', 0);
   return typeof v === 'number' && Number.isFinite(v) ? v : 0;
 }
+
+/* -------------------------------------------------------------------------- */
+/* v1.4 原生桥接扩展：系统分享、屏幕高亮、桌面小组件即时刷新                       */
+/* -------------------------------------------------------------------------- */
+
+export interface ShareOutcome {
+  ok: boolean;
+  channel: 'native' | 'web-share' | 'clipboard' | 'unsupported';
+  message?: string;
+}
+
+/**
+ * 分享一段文本（可选附带 URL）：
+ * 1. Android / HarmonyOS 原生壳 → 调 `ClassPlusNative.shareText(title, body)`
+ * 2. 支持 Web Share API 的移动端浏览器 → `navigator.share`
+ * 3. 其他浏览器 → 复制到剪贴板并提示已复制
+ */
+export async function shareText(title: string, text: string, url?: string): Promise<ShareOutcome> {
+  const fullText = url ? `${text}\n${url}` : text;
+
+  if (isNativeShell() && hasBridge()) {
+    const ok = callBool('shareText', title, fullText);
+    if (ok) return { ok: true, channel: 'native' };
+  }
+
+  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+    try {
+      await navigator.share({ title, text, ...(url ? { url } : {}) });
+      return { ok: true, channel: 'web-share' };
+    } catch (err) {
+      // 用户主动取消分享不报错也不降级覆盖剪贴板
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return { ok: false, channel: 'web-share', message: '已取消分享' };
+      }
+    }
+  }
+
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(fullText);
+      return { ok: true, channel: 'clipboard', message: '内容已复制到剪贴板，可直接粘贴到班级群' };
+    } catch {
+      /* 继续降级 */
+    }
+  }
+
+  return { ok: false, channel: 'unsupported', message: '当前环境不支持分享，请手动复制' };
+}
+
+/**
+ * 临时调节原生壳屏幕亮度（用于出示签到二维码 / 大屏投屏）。
+ * @param level `0.0 ~ 1.0` 指定亮度，`-1` 恢复系统自动亮度。非原生壳环境静默返回 false。
+ */
+export function setScreenBrightness(level: number): boolean {
+  if (!isNativeShell() || !hasBridge()) return false;
+  const clamped = level < 0 ? -1 : Math.max(0.05, Math.min(1, level));
+  return callBool('setScreenBrightness', clamped);
+}
+
+/**
+ * 通知原生壳立即刷新桌面小组件（Glance Widgets）。
+ * 签到完成或调课保存后调用，消除桌面小组件最多 15~30 分钟的同步延迟。
+ */
+export function refreshWidgetsNow(): boolean {
+  if (!isNativeShell() || !hasBridge()) return false;
+  return callBool('refreshWidgetsNow');
+}

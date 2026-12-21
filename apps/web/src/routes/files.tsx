@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PageHeader } from '@/components/PageHeader';
+import { WeChatGuideBanner } from '@/components/WeChatGuideBanner';
 import {
   Badge,
   Button,
@@ -295,6 +296,7 @@ export function FilesPage() {
 
   return (
     <PageContainer>
+      <WeChatGuideBanner scene="班级文件下载与预览" />
       <PageHeader
         title="文件"
         description={

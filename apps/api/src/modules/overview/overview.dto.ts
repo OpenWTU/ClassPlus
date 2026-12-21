@@ -19,3 +19,11 @@ export const meAttendanceQuerySchema = z.object({
   classCode: z.preprocess(blank, z.string().trim().min(1).max(32).optional()),
 });
 export type MeAttendanceQuery = z.infer<typeof meAttendanceQuerySchema>;
+
+export const digestQuerySchema = z.object({
+  classCode: z.string().trim().min(1).max(32),
+  days: z.coerce.number().int().refine((v) => v === 7 || v === 30 || v === 90, {
+    message: 'days 仅支持 7、30 或 90',
+  }).default(7),
+});
+export type DigestQuery = z.infer<typeof digestQuerySchema>;

@@ -18,6 +18,7 @@ import { Expand, RefreshCw, RotateCcw, Unplug, Wifi } from 'lucide-react';
 import { useEffect, useMemo, useRef } from 'react';
 import { ApiError, errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { caps } from '@/lib/capability';
 import { QrStage } from './QrStage';
 import { RecentFeed } from './RecentFeed';
 import { ScreenFallback, screenButtonClass } from './ScreenFallback';
@@ -105,6 +106,12 @@ function overlayFor(status: string, phase: LivePhase): { title: string; desc: st
 }
 
 export function LiveScreen({ activityId }: LiveScreenProps) {
+  useEffect(() => {
+    caps.display.setBrightness(1);
+    return () => {
+      caps.display.setBrightness(-1);
+    };
+  }, []);
   const { status: authStatus } = useAuth();
   const visible = usePageVisible();
   const { isFullscreen, supported: fullscreenSupported, toggle: toggleFullscreen } = useFullscreen();

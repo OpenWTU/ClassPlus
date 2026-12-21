@@ -51,6 +51,11 @@ object LiveUpdateEngine {
     fun compute(window: LiveUpdateWindow, nowMs: Long): LiveUpdateRenderModel? {
         val totalEndMs = window.checkoutEndMs ?: window.lateEndMs
         if (nowMs > totalEndMs) return null
+        /*
+          未签到且已过迟到补签截止：这次签到已经错过，不能再显示"补签中"
+          直到签退结束（签退只属于已签到的人）。返回 null 让调用方回退普通通知。
+        */
+        if (!window.checkedIn && nowMs > window.lateEndMs) return null
 
         val phase = resolvePhase(window, nowMs)
         val totalSpan = (totalEndMs - window.openAtMs).coerceAtLeast(60_000L)

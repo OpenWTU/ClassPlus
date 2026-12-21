@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import { errorMessage } from '@/lib/api';
+import { caps } from '@/lib/capability';
 import { checkinApi } from './api';
 import { checkinKeys } from './keys';
 import { formatTimeOfDay } from './meta';
@@ -76,6 +77,14 @@ export function QrCodeDialog({
   activityTitle,
 }: QrCodeDialogProps) {
   const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!open) return;
+    caps.display.setBrightness(1);
+    return () => {
+      caps.display.setBrightness(-1);
+    };
+  }, [open]);
 
   const qrQuery = useQuery({
     queryKey: checkinKeys.qrcode(activityId),

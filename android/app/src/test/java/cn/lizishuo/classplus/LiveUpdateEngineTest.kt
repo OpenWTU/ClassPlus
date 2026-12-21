@@ -65,6 +65,13 @@ class LiveUpdateEngineTest {
     }
 
     @Test
+    fun `missed checkin after late deadline yields no live model`() {
+        // 已过补签截止（base+30m）但签退窗口还没结束（base+105m）：未签到的人不该继续显示补签中
+        val missed = LiveUpdateEngine.compute(sampleWindow(checkedIn = false), base + 40 * min)
+        assertNull(missed)
+    }
+
+    @Test
     fun `alerts only on actionable phase entry and suppresses steady-state ticks`() {
         assertTrue(LiveUpdateEngine.shouldAlert(LiveUpdatePhase.PRE_OPEN, LiveUpdatePhase.CHECKIN_NORMAL))
         assertTrue(LiveUpdateEngine.shouldAlert(LiveUpdatePhase.IN_CLASS, LiveUpdatePhase.CHECKOUT_OPEN))

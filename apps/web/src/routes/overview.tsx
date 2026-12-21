@@ -27,6 +27,7 @@ import {
 import { ApiError, api, errorMessage } from '@/lib/api';
 import { useAuth, useClassCode } from '@/lib/auth';
 import { cn } from '@/lib/cn';
+import { OverviewDigestSection } from '@/features/overview/OverviewDigestSection';
 import { queryKeys } from '@/lib/query';
 
 const ACTIVITY_STATUS_LABEL: Record<string, string> = {
@@ -559,6 +560,8 @@ export function OverviewPage() {
               </div>
             </SectionBlock>
           </div>
+
+          <OverviewDigestSection classCode={classCode} />
 
           <p className="px-1 text-[11.5px] text-fg-subtle">
             出勤率口径：已签到场次 / 应到场次（按人 × 活动计，仅统计已审批）。

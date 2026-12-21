@@ -5,7 +5,9 @@ import { QUERY_LIMITS } from '../../common/query-limits';
 import { ActivityRosterService } from '../activity/roster.service';
 import { ActivityService } from '../activity/activity.service';
 import { RISK_KIND_LABELS, riskKindLabel } from '../checkin/checkin.risk';
-import type { MeAttendanceQuery, OverviewQuery } from './overview.dto';
+import { roleRank } from '@classplus/shared';
+import { buildClassDigest } from './digest.helpers';
+import type { DigestQuery, MeAttendanceQuery, OverviewQuery } from './overview.dto';
 
 /** 总览里「最近活动 / 最近风险」各取几条（契约 A8 写死 5） */
 const RECENT_LIMIT = 5;
@@ -318,4 +320,160 @@ export class OverviewService {
       classCodes: [...new Set(classCodes)],
     };
   }
+  // ---------------------------------------------------------------- 周期复盘报告
+
+  async digest(query: DigestQuery, ctx: AuthContext) {
+    const classCode = query.classCode;
+    this.activities.assertOfficer(classCode, ctx);
+
+    const windowEnd = new Date();
+    const windowStart = new Date(windowEnd.getTime() - query.days * 24 * 60 * 60 * 1000);
+
+    const [roster, activities, scoreRows] = await Promise.all([
+      this.roster.roster(classCode),
+      this.prisma.activity.findMany({
+        take: QUERY_LIMITS.MAX_ACTIVITIES,
+        where: {
+          classCode,
+          startAt: { gte: windowStart, lte: windowEnd },
+        },
+        select: { id: true, startAt: true, checkinEnabled: true, status: true },
+        orderBy: { startAt: 'asc' },
+      }),
+      this.prisma.scoreEntry.findMany({
+        where: {
+          classCode,
+          createdAt: { gte: windowStart, lte: windowEnd },
+        },
+        select: { personSno: true, delta: true },
+      }),
+    ]);
+
+    const activityIds = activities.map((a) => a.id);
+    const [records, risks] = await Promise.all([
+      activityIds.length > 0
+        ? this.prisma.checkinRecord.findMany({
+            take: QUERY_LIMITS.MAX_CHECKIN_RECORDS,
+            where: {
+              activityId: { in: activityIds },
+              direction: 'in',
+            },
+            select: { activityId: true, personSno: true, status: true, reviewStatus: true },
+          })
+        : Promise.resolve([]),
+      activityIds.length > 0
+        ? this.prisma.riskEvent.findMany({
+            where: {
+              activityId: { in: activityIds },
+              createdAt: { gte: windowStart, lte: windowEnd },
+            },
+            select: { createdAt: true },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    return buildClassDigest({
+      classCode,
+      days: query.days,
+      windowStart,
+      windowEnd,
+      roster: roster.map((m) => ({ sno: m.sno, name: m.name })),
+      activities: activities.map((a) => ({
+        id: String(a.id),
+        startAt: a.startAt,
+        checkinEnabled: a.checkinEnabled,
+        status: a.status,
+      })),
+      records: records.map((r) => ({
+        activityId: String(r.activityId),
+        personSno: r.personSno,
+        status: r.status,
+        reviewStatus: r.reviewStatus,
+      })),
+      scores: scoreRows.map((s) => ({
+        personSno: s.personSno,
+        delta: Number(s.delta),
+      })),
+      risks,
+    });
+  }
+
+  // ---------------------------------------------------------------- 跨班 / 辅导员驾驶舱
+
+  async crossClass(ctx: AuthContext) {
+    let targets: Array<{ code: string; name: string }> = [];
+
+    if (ctx.platform) {
+      const units = await this.prisma.orgUnit.findMany({
+        where: { type: 'class', status: 'active' },
+        select: { code: true, name: true },
+        orderBy: { code: 'asc' },
+        take: 40,
+      });
+      targets = units;
+    } else {
+      const managed = ctx.workspaces.filter((w) => roleRank(w.role) >= roleRank('class_officer'));
+      targets = managed.map((w) => ({ code: w.slug || w.code, name: w.name || w.slug }));
+    }
+
+    if (targets.length === 0) {
+      return {
+        classes: [],
+        summary: {
+          classCount: 0,
+          totalMembers: 0,
+          activitiesActive: 0,
+          todayRisks: 0,
+          pendingReview: 0,
+          pendingLeaves: 0,
+          avgAttendanceRate: 0,
+        },
+      };
+    }
+
+    const items = await Promise.all(
+      targets.map(async (target) => {
+        const [ov, pendingLeaves] = await Promise.all([
+          this.overview({ classCode: target.code }, ctx),
+          this.prisma.leaveRequest.count({
+            where: { classCode: target.code, status: { in: ['pending', 'officer_approved'] } },
+          }),
+        ]);
+        return {
+          classCode: target.code,
+          className: target.name,
+          totalMembers: ov.totalMembers,
+          activitiesTotal: ov.activitiesTotal,
+          activitiesActive: ov.activitiesActive,
+          todayRecords: ov.todayRecords,
+          todayRisks: ov.todayRisks,
+          pendingReview: ov.pendingReview,
+          pendingLeaves,
+          attendanceRate: ov.attendanceRate,
+        };
+      }),
+    );
+
+    const totalMembers = items.reduce((s, c) => s + c.totalMembers, 0);
+    const activitiesActive = items.reduce((s, c) => s + c.activitiesActive, 0);
+    const todayRisks = items.reduce((s, c) => s + c.todayRisks, 0);
+    const pendingReview = items.reduce((s, c) => s + c.pendingReview, 0);
+    const pendingLeaves = items.reduce((s, c) => s + c.pendingLeaves, 0);
+    const avgAttendanceRate =
+      items.length > 0 ? round4(items.reduce((s, c) => s + c.attendanceRate, 0) / items.length) : 0;
+
+    return {
+      classes: items,
+      summary: {
+        classCount: items.length,
+        totalMembers,
+        activitiesActive,
+        todayRisks,
+        pendingReview,
+        pendingLeaves,
+        avgAttendanceRate,
+      },
+    };
+  }
+
 }

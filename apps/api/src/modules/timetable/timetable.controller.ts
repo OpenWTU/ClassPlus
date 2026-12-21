@@ -1,6 +1,7 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import type { AuthContext } from '@classplus/shared';
-import { Ctx, RequireRole } from '../../common/auth.decorators';
+import { Ctx, Public, RequireRole } from '../../common/auth.decorators';
 import { ZodPipe } from '../../common/zod.pipe';
 import {
   classQuerySchema,
@@ -42,6 +43,24 @@ export class TimetableController {
   @Get('today')
   today(@Query(new ZodPipe(classQuerySchema)) query: ClassQuery, @Ctx() ctx: AuthContext) {
     return this.timetable.today(query, ctx);
+  }
+
+
+  /** GET /timetable/ics-link —— 获取当前班级的只读 .ics 订阅链接 */
+  @Get('ics-link')
+  icsLink(@Query(new ZodPipe(classQuerySchema)) query: ClassQuery, @Ctx() ctx: AuthContext) {
+    return this.timetable.getIcsLink(query, ctx);
+  }
+
+  /** GET /timetable/calendar.ics?token=... —— 外部日历客户端订阅入口（HMAC 只读验签） */
+  @Public()
+  @Get('calendar.ics')
+  async calendarIcs(@Query('token') token: string | undefined, @Res() res: Response) {
+    const { classCode, ics } = await this.timetable.renderIcsByToken(token);
+    res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+    res.setHeader('Content-Disposition', `inline; filename="classplus-${classCode}.ics"`);
+    res.setHeader('Cache-Control', 'private, max-age=1800');
+    res.send(ics);
   }
 
   /** GET /timetable/periods —— 节次时间表 */

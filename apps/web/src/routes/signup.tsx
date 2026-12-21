@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { PageHeader } from '@/components/PageHeader';
 import { Button, PageContainer, QuickPills, useToast } from '@/components/ui';
 import { NewActivityDialog } from '@/features/checkin/NewActivityDialog';
+import { QuickPollPanel } from '@/features/signup/QuickPollPanel';
 import { SignupBoard } from '@/features/signup/SignupBoard';
 import { SignupManageView } from '@/features/signup/SignupManageView';
 import { useSignupBoard } from '@/features/signup/useSignupBoard';
@@ -64,6 +65,15 @@ export function SignupPage() {
             </div>
           ) : undefined
         }
+      />
+
+      <QuickPollPanel
+        classCode={classCode}
+        canOfficer={canOfficer}
+        onCreatedPoll={(activityId) => {
+          board.refetch();
+          setCreatedActivityId(activityId);
+        }}
       />
 
       {canOfficer && segment === 'manage' ? (

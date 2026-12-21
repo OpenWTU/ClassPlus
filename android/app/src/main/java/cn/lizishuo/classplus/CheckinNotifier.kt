@@ -40,6 +40,10 @@ object CheckinNotifier {
     /** 服务 60 秒循环、WorkManager、闹钟广播三处会并发刷新，串行化避免旧快照覆盖新状态 */
     private val refreshMutex = Mutex()
 
+    /** 上一次下发的 Live Update 相位，用于避免每分钟刷新重复震动 */
+    @Volatile
+    private var lastLivePhase: LiveUpdatePhase? = null
+
     /**
      * 一条待处理的活动及其**有效窗口**。
      *
@@ -764,16 +768,30 @@ object CheckinNotifier {
              */
             if (snapshot != null) CheckinAlarm.scheduleFromSnapshot(context, snapshot)
 
+            val liveModel = buildLiveUpdateModel(snapshot, System.currentTimeMillis())
+            if (liveModel != null) {
+                val shouldAlert = LiveUpdateEngine.shouldAlert(lastLivePhase, liveModel.phase)
+                lastLivePhase = liveModel.phase
+                NotifyHelper.deliverLiveUpdate(
+                    context = context,
+                    model = liveModel,
+                    onlyAlertOnce = !shouldAlert,
+                )
+                return
+            }
+
             val spec = buildSpec(context, snapshot, today)
             if (spec == null) {
                 cancel(context)
                 return
             }
+            lastLivePhase = null
             NotifyHelper.deliver(context, spec)
         }
     }
 
     fun cancel(context: Context) {
+        lastLivePhase = null
         try {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.cancel(ID)
@@ -980,4 +998,78 @@ object CheckinNotifier {
     private fun parseIso(raw: String?): Long? = TimeFormatUtils.parseIso(raw)
 
     private fun clock(epochMs: Long): String = TimeFormatUtils.formatClock(epochMs)
+    /**
+     * 将当前最紧迫的活动快照映射为 [LiveUpdateRenderModel]，供 Android 16+ 实时更新通知渲染。
+     * 若当前没有处于签到/签退周期内的活动，或快照缺少完整时间窗，返回 null 回退到标准通知。
+     */
+    private fun buildLiveUpdateModel(snapshot: JSONObject?, nowMs: Long): LiveUpdateRenderModel? {
+        if (snapshot == null) return null
+        val items = snapshot.optJSONArray("items") ?: return null
+        var best: LiveUpdateRenderModel? = null
+        var bestRank = Int.MAX_VALUE
+        for (i in 0 until items.length()) {
+            val item = items.optJSONObject(i) ?: continue
+            val phase = item.optString("phase", "")
+            if (phase == "ended" || phase == "before") continue
+
+            val w = item.optJSONObject("windows") ?: continue
+            val openAtMs = parseIso(w.optString("openFrom")) ?: continue
+            val normalEndMs = parseIso(w.optString("checkinEnd")) ?: continue
+            val allowCheckout = item.optBoolean("allowCheckout", false)
+            /*
+               `checkinUntil` 是服务端 checkinDeadline()：开签退 = max(checkinEnd, lateUntil)，
+              不开签退 = checkoutEnd。迟到窗口的终止时刻必须用它，
+              不能拿 checkinEnd（那只是"正常签到截止"）。
+            */
+            val lateEndMs = (parseIso(w.optString("checkinUntil"))
+                ?: parseIso(w.optString("checkoutEnd"))
+                ?: parseIso(w.optString("lateUntil"))
+                ?: normalEndMs).coerceAtLeast(normalEndMs)
+            /*
+              服务端不会直接下发 checkoutOpen：`lateUntil`（endAt − W）就是
+              签到彻底截止、签退窗口开启的同一时刻；`checkoutEnd` = endAt + W。
+            */
+            val checkoutOpenMs = if (allowCheckout) parseIso(w.optString("lateUntil")) else null
+            val checkoutEndMs = if (allowCheckout) parseIso(w.optString("checkoutEnd")) else null
+
+            /* `/checkin/todo` 的我的记录字段名是 myCheckin / myCheckout（不是 myIn / myOut） */
+            val myIn = item.optJSONObject("myCheckin")
+            val myOut = item.optJSONObject("myCheckout")
+            val checkedIn = myIn != null && myIn.optString("status", "").isNotBlank()
+            val checkedOut = myOut != null && myOut.optString("status", "").isNotBlank()
+            val activityId = item.optString("activityId", "")
+            val link = if (activityId.isNotBlank()) "/checkin/$activityId" else "/checkin"
+
+            val window = LiveUpdateWindow(
+                activityTitle = item.optString("title", "课堂签到"),
+                openAtMs = openAtMs,
+                normalEndMs = normalEndMs,
+                lateEndMs = lateEndMs,
+                checkoutOpenMs = checkoutOpenMs,
+                checkoutEndMs = checkoutEndMs,
+                checkedIn = checkedIn,
+                checkedOut = checkedOut,
+                link = link,
+            )
+            val model = LiveUpdateEngine.compute(window, nowMs) ?: continue
+            /*
+              多场活动并行时优先展示"现在要我动手"的：签到中 / 补签中 / 签退中
+              > 上课中（已签到） > 已完成。
+            */
+            val rank = when (model.phase) {
+                LiveUpdatePhase.CHECKIN_NORMAL,
+                LiveUpdatePhase.CHECKIN_LATE,
+                LiveUpdatePhase.CHECKOUT_OPEN -> 0
+                LiveUpdatePhase.IN_CLASS -> 1
+                LiveUpdatePhase.PRE_OPEN -> 2
+                LiveUpdatePhase.COMPLETED -> 3
+            }
+            if (rank < bestRank) {
+                best = model
+                bestRank = rank
+            }
+        }
+        return best
+    }
+
 }

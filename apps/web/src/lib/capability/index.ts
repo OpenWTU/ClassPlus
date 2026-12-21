@@ -201,6 +201,17 @@ export const caps = {
   report: miscCap.report,
   openSettings: miscCap.openSettings,
 
+  /* ---- v1.4 原生分享 / 亮度 / 桌面小组件即时刷新 ---- */
+  share: {
+    text: miscCap.shareText,
+  },
+  display: {
+    setBrightness: miscCap.setScreenBrightness,
+  },
+  widgets: {
+    refreshNow: miscCap.refreshWidgetsNow,
+  },
+
   /* ---- A11 / A12 布局 ---- */
   layout: {
     safeAreaInsets: layoutCap.safeAreaInsets,
@@ -238,7 +249,7 @@ export type { SafeAreaInsets } from './caps/layout';
 export type { DownloadOutcome, PickFileResult } from './caps/file';
 export type { CameraDecision } from './caps/camera';
 export type { GeoGuidance } from './caps/geo';
-export type { NotifyState, CalendarState, UpdateCheck, DeviceInfo, AppInfo, SettingsTarget, OpenExternalResult } from './caps/misc';
+export type { NotifyState, CalendarState, UpdateCheck, DeviceInfo, AppInfo, SettingsTarget, OpenExternalResult, ShareOutcome } from './caps/misc';
 export type { AdoptResult } from './caps/session';
 
 /* -------------------------------------------------------------------------- */

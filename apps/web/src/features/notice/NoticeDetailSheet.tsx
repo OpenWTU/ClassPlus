@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, Paperclip, Pencil, Pin, Trash2, Users } from 'lucide-react';
+import { Download, Paperclip, Pencil, Pin, Share2, Trash2, Users } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -10,6 +10,7 @@ import { Skeleton, SkeletonText } from '@/components/ui/skeleton';
 import { useToast } from '@/components/ui/toast';
 import { api, errorMessage } from '@/lib/api';
 import { useClassCode } from '@/lib/auth';
+import { caps } from '@/lib/capability';
 import { cn } from '@/lib/cn';
 import { triggerDownload, type DownloadLink } from '@/lib/download';
 import { noticeApi } from './api';
@@ -125,6 +126,23 @@ export function NoticeDetailSheet({
       footer={
         <div className="flex w-full items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
+            {notice ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                leftIcon={<Share2 className="size-3.5" />}
+                onClick={() => {
+                  const summary = (notice.content ?? '').trim().slice(0, 140);
+                  void caps.share
+                    .text(notice.title, summary || notice.title, window.location.href)
+                    .then((res) => {
+                      if (res.ok && res.message) toast.success(res.message);
+                    });
+                }}
+              >
+                分享
+              </Button>
+            ) : null}
             {canEdit && notice ? (
               <>
                 <Button

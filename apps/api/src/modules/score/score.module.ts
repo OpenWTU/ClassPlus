@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { PushModule } from '../push/push.module';
 import { LeaveService } from './leave.service';
 import { ScoreController } from './score.controller';
 import { ScoreService } from './score.service';
@@ -9,6 +10,7 @@ import { SettleService } from './settle.service';
  * 结算口径集中在 SettleService.buildPlan/readPolicy —— 全仓只允许这一处。
  */
 @Module({
+  imports: [PushModule],
   controllers: [ScoreController],
   providers: [ScoreService, SettleService, LeaveService],
   exports: [ScoreService, SettleService, LeaveService],

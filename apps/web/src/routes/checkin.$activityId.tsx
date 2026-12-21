@@ -18,6 +18,7 @@ import {
   QrCode,
   RefreshCw,
   ScanLine,
+  Share2,
   Trash2,
 } from 'lucide-react';
 import { useState } from 'react';
@@ -61,6 +62,7 @@ import {
 import type { ActivityStatus } from '@/features/checkin/types';
 import { api, errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { caps } from '@/lib/capability';
 
 const STATUS_FLOW: Record<ActivityStatus, readonly ActivityStatus[]> = {
   draft: ['open', 'cancelled', 'archived'],
@@ -267,6 +269,19 @@ export function CheckinActivityPage() {
                   发布活动
                 </Button>
               ) : null}
+              <Button
+                variant="outline"
+                className={actionClass}
+                leftIcon={<Share2 className="size-4" />}
+                onClick={() => {
+                  const text = `【ClassPlus 签到】${activity.title}\n时间：${formatRange(activity.startAt, activity.endAt)}`;
+                  void caps.share.text(activity.title, text, window.location.href).then((res) => {
+                    if (res.ok && res.message) toast.success(res.message);
+                  });
+                }}
+              >
+                分享
+              </Button>
               {!dead && qrEnabled ? (
                 <Button
                   variant="outline"

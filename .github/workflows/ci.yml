@@ -71,3 +71,41 @@ jobs:
       - name: Run Android unit tests & debug build
         working-directory: android
         run: ./gradlew testDebugUnitTest assembleDebug --no-daemon
+
+  postgres-integration-check:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: classplus
+          POSTGRES_PASSWORD: classplus_ci_password
+          POSTGRES_DB: classplus_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U classplus -d classplus_ci"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      DATABASE_URL: postgresql://classplus:classplus_ci_password@localhost:5432/classplus_ci
+      JWT_SECRET: ci-test-jwt-secret-32-chars-minimum
+      ICS_TOKEN_SECRET: ci-test-ics-secret-32-chars-minimum
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12.21.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @classplus/db generate
+      - name: Push Prisma schema against live PostgreSQL 16
+        run: pnpm --filter @classplus/db exec prisma db push --skip-generate
+      - name: Build shared packages & API
+        run: pnpm -r --filter=./packages/* build && pnpm --filter @classplus/api build
+      - name: Run API pure & security test suite
+        run: pnpm --filter @classplus/api test

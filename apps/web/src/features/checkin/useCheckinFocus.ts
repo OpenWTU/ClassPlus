@@ -300,6 +300,7 @@ export function useCheckinFocus(options: UseCheckinFocusOptions = {}): CheckinFo
        * 弹"装到桌面"顺理成章，而不是首屏打扰。
        */
       noteCheckinDone();
+      caps.widgets.refreshNow();
 
       /**
        * 静默采集环境指纹（仅 Android 壳）。

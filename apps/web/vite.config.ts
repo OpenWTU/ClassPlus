@@ -168,5 +168,27 @@ export default defineConfig({
     sourcemap: false,
     chunkSizeWarningLimit: 1200,
     target: BROWSER_TARGET,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return;
+          if (id.includes('/react/') || id.includes('/react-dom/') || id.includes('/scheduler/')) {
+            return 'react-vendor';
+          }
+          if (id.includes('/@tanstack/')) {
+            return 'tanstack-vendor';
+          }
+          if (id.includes('/recharts/') || id.includes('/d3-')) {
+            return 'charts-vendor';
+          }
+          if (id.includes('/lucide-react/')) {
+            return 'lucide-vendor';
+          }
+          if (id.includes('/qrcode') || id.includes('/html5-qrcode') || id.includes('/jsqr')) {
+            return 'qr-vendor';
+          }
+        },
+      },
+    },
   },
 });

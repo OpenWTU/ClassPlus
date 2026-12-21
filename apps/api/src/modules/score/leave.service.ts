@@ -1,8 +1,9 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import type { AuthContext } from '@classplus/shared';
 import type { LeaveStatus, Prisma } from '@classplus/db';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SettleService } from './settle.service';
+import { PushService } from '../push/push.service';
 import { rankInClass, requireRank, resolveClassCode, visibleClassCodes } from '../../common/access';
 import type { LeaveListQuery } from './dto';
 
@@ -78,6 +79,7 @@ export class LeaveService {
     private readonly prisma: PrismaService,
     /** 已批假被撤销后，已关闭的活动要重算积分（否则留着"请假 0 分"） */
     private readonly settle: SettleService,
+    @Optional() private readonly push?: PushService,
   ) {}
 
   /**
@@ -101,6 +103,66 @@ export class LeaveService {
    * 两个入口都会调：**批准**（晚批的假要把已经扣掉的分撤回来）与
    * **撤销已批假**（假没了，缺勤要重新算上）。进行中的活动还没结算，直接跳过。
    */
+
+  /** 学生提交请假后异步推送给本班班委与班长 */
+  private notifyOfficersOnSubmit(classCode: string, personName: string, reason: string, count = 1): void {
+    if (!this.push) return;
+    const push = this.push;
+    void (async () => {
+      try {
+        const officers = await this.prisma.membership.findMany({
+          where: {
+            status: 'active',
+            role: { in: ['officer', 'admin'] },
+            orgUnit: { code: classCode },
+          },
+          select: { person: { select: { sno: true } } },
+        });
+        const snos = [...new Set(officers.map((o) => o.person.sno).filter(Boolean))];
+        if (snos.length === 0) return;
+        const snippet = reason.trim().slice(0, 40) || '请假申请';
+        const suffix = count > 1 ? `（共 ${count} 场活动）` : '';
+        await push.notifyMany(snos, {
+          title: '新的请假申请待审批',
+          body: `${personName} 提交了请假申请${suffix}：${snippet}`,
+          path: '/leave',
+        });
+      } catch {
+        /* 推送失败不影响请假提交主流程 */
+      }
+    })();
+  }
+
+  /** 班委/班长审批通过或驳回后异步推送给请假本人 */
+  private notifyStudentOnDecision(
+    personSno: string,
+    status: 'officer_approved' | 'approved' | 'rejected',
+    note: string | null,
+  ): void {
+    if (!this.push) return;
+    const push = this.push;
+    void (async () => {
+      try {
+        const title =
+          status === 'approved'
+            ? '请假申请已批准'
+            : status === 'officer_approved'
+              ? '请假初审已通过'
+              : '请假申请已驳回';
+        const base =
+          status === 'approved'
+            ? '你的请假单已终审通过，考勤与积分将自动同步。'
+            : status === 'officer_approved'
+              ? '班委已初审通过，等待班长终审。'
+              : '你的请假单未通过审批，请查看原因或联系班委。';
+        const body = note ? `${base} 备注：${note.slice(0, 60)}` : base;
+        await push.notify(personSno, { title, body, path: '/leave' });
+      } catch {
+        /* 推送失败不影响审批主流程 */
+      }
+    })();
+  }
+
   private resettleIfClosed(leave: { activityId: bigint | null; startAt: Date; endAt: Date; classCode: string }): void {
     void (async () => {
       try {
@@ -370,6 +432,7 @@ export class LeaveService {
         rows.push(r.row);
         if (r.inserted) created += 1;
       }
+      if (created > 0) this.notifyOfficersOnSubmit(classCode, person.name, body.reason, created);
       return { created, rows };
     }
 
@@ -457,6 +520,7 @@ export class LeaveService {
         },
       });
     });
+    this.notifyOfficersOnSubmit(classCode, person.name, body.reason, 1);
     return this.mapOne(row as LeaveRow);
   }
 
@@ -610,6 +674,7 @@ export class LeaveService {
           ? { officerBy: ctx.user.sno, officerAt: now, officerNote: note }
           : { leaderBy: ctx.user.sno, leaderAt: now, leaderNote: note }),
       });
+      if (!selfReview) this.notifyStudentOnDecision(leave.personSno, 'rejected', note);
       return this.mapOne(row as LeaveRow);
     }
 
@@ -635,6 +700,7 @@ export class LeaveService {
           `settleAuto` 有指纹守卫，事实没变时是空转，所以这里可以无脑调。
         */
         this.resettleIfClosed(leave);
+        if (!selfReview) this.notifyStudentOnDecision(leave.personSno, 'approved', note);
         return this.mapOne(row as LeaveRow);
       }
       const row = await this.updateIfStatus(leaveId, 'pending', {
@@ -643,6 +709,7 @@ export class LeaveService {
         officerAt: now,
         officerNote: note,
       });
+      if (!selfReview) this.notifyStudentOnDecision(leave.personSno, 'officer_approved', note);
       return this.mapOne(row as LeaveRow);
     }
 
@@ -656,6 +723,7 @@ export class LeaveService {
       });
       /* 同上：终审通过后重算已关闭的活动，把可能已写下的缺勤/迟到分录撤掉 */
       this.resettleIfClosed(leave);
+      if (!selfReview) this.notifyStudentOnDecision(leave.personSno, 'approved', note);
       return this.mapOne(row as LeaveRow);
     }
 

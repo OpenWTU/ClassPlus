@@ -2,6 +2,7 @@ import { Link } from '@tanstack/react-router';
 import { Archive, QrCode } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { PageHeader } from '@/components/PageHeader';
+import { WeChatGuideBanner } from '@/components/WeChatGuideBanner';
 import { buttonClass, PageContainer, QuickPills } from '@/components/ui';
 import { CheckinHome } from '@/features/checkin/CheckinFocus';
 import { CheckinManageView } from '@/features/checkin/CheckinManageView';
@@ -70,6 +71,7 @@ export function CheckinPage() {
             ) : undefined
           }
         />
+        <WeChatGuideBanner scene="扫码签到与定位" />
         <CheckinHome embedded forceAll={landing.all} />
         {landingDialog}
       </PageContainer>
@@ -114,6 +116,7 @@ export function CheckinPage() {
         }
       />
 
+      <WeChatGuideBanner scene="扫码签到与定位" />
       {segment === 'manage' ? (
         <CheckinManageView onOpenMine={() => setSegment('mine')} />
       ) : (

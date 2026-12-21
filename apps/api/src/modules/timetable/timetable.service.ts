@@ -10,6 +10,7 @@ import type { CourseSlot } from '@classplus/db';
 import type { AuthContext } from '@classplus/shared';
 import { roleRank } from '@classplus/shared';
 import { PrismaService } from '../../prisma/prisma.service';
+import { buildTimetableIcs, signIcsToken, verifyIcsToken } from './ics.helpers';
 import {
   addDays,
   dateToDb,
@@ -663,4 +664,59 @@ export class TimetableService {
       // 忽略：审计是旁路
     }
   }
+  // ---------------------------------------------------------------- 日历订阅 (.ics)
+
+  private icsSecret(): string {
+    return (
+      process.env.ICS_TOKEN_SECRET?.trim() ||
+      process.env.JWT_SECRET?.trim() ||
+      'classplus-dev-ics-secret'
+    );
+  }
+
+  /** GET /timetable/ics-link —— 生成当前班级的只读 .ics 订阅链接 */
+  async getIcsLink(query: ClassQuery, ctx: AuthContext) {
+    const classCode = this.resolveClassCode(query.classCode, ctx);
+    this.assertMember(classCode, ctx);
+    const token = signIcsToken(classCode, this.icsSecret());
+    return {
+      classCode,
+      token,
+      path: `/api/timetable/calendar.ics?token=${encodeURIComponent(token)}`,
+    };
+  }
+
+  /** GET /timetable/calendar.ics?token=... —— 公开只读 RFC 5545 课表输出 */
+  async renderIcsByToken(token: string | undefined): Promise<{ classCode: string; ics: string }> {
+    const classCode = verifyIcsToken(token, this.icsSecret());
+    if (!classCode) {
+      throw new ForbiddenException({ code: 'invalid_ics_token', message: '日历订阅链接无效或已失效' });
+    }
+
+    const [unit, termStart, periods, slots, rawChanges] = await Promise.all([
+      this.prisma.orgUnit.findFirst({
+        where: { code: classCode, type: 'class' },
+        select: { name: true },
+      }),
+      this.getTermStart(classCode),
+      this.loadPeriods(classCode),
+      this.loadSlots(classCode),
+      this.prisma.scheduleChange.findMany({
+        where: { classCode },
+        orderBy: [{ date: 'asc' }, { id: 'asc' }],
+      }),
+    ]);
+
+    const changes = rawChanges.map(serializeChangeRow);
+    const ics = buildTimetableIcs({
+      classCode,
+      className: unit?.name ?? undefined,
+      termStart,
+      periods,
+      slots,
+      changes,
+    });
+    return { classCode, ics };
+  }
+
 }

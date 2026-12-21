@@ -16,6 +16,7 @@ import {
   Dialog,
   EmptyState,
   FilterBar,
+  InlineNotice,
   MetricStrip,
   PageContainer,
   QuickPills,
@@ -33,6 +34,7 @@ import type { TodoRow, TodoScope } from '@/features/todo/types';
 import { errorMessage } from '@/lib/api';
 import { useAuth, useClassCode } from '@/lib/auth';
 import { cn } from '@/lib/cn';
+import { formatCacheAge, loadOfflineCache, saveOfflineCache } from '@/lib/offline-cache';
 
 const OPEN_SIZE = 100;
 const DONE_PAGE_SIZE = 10;
@@ -89,7 +91,21 @@ export function TodosPage() {
     enabled: Boolean(classCode) && doneOpen,
   });
 
-  const openItems = openQuery.data?.items;
+  // 缓存按用户隔离：待办是个人数据，换账号/退出后不能复用上一个人的本地缓存
+  const todoCacheKey =
+    classCode && user?.sno ? `todos:${user.sno}:${classCode}:${effectiveScope}` : null;
+  useEffect(() => {
+    if (todoCacheKey && openQuery.data) {
+      saveOfflineCache(todoCacheKey, openQuery.data);
+    }
+  }, [todoCacheKey, openQuery.data]);
+  const offlineTodoFallback = useMemo(
+    () => (todoCacheKey && openQuery.isError ? loadOfflineCache<{ items: TodoRow[]; total: number }>(todoCacheKey) : null),
+    [todoCacheKey, openQuery.isError],
+  );
+  const effectiveOpenData = openQuery.data ?? offlineTodoFallback?.data;
+  const usingOfflineTodos = Boolean(!openQuery.data && offlineTodoFallback);
+  const openItems = effectiveOpenData?.items;
   const buckets = useMemo(() => bucketTodos(openItems ?? []), [openItems]);
   const nowCount = buckets.overdue.length + buckets.today.length;
   const nextTodo =
@@ -259,6 +275,11 @@ export function TodosPage() {
 
   return (
     <PageContainer maxWidth="narrow">
+      {usingOfflineTodos && offlineTodoFallback ? (
+        <InlineNotice tone="warning" title="当前处于离线只读模式">
+          网络暂不可用，正在展示本地缓存的待办列表（更新于 {formatCacheAge(offlineTodoFallback.savedAt)}）。
+        </InlineNotice>
+      ) : null}
       <PageHeader
         title="待办"
         description={
@@ -335,7 +356,7 @@ export function TodosPage() {
             description="在右上角切换到一个班级工作区后，就能管理待办了。"
           />
         </Card>
-      ) : openQuery.isError ? (
+      ) : openQuery.isError && !usingOfflineTodos ? (
         <Card className="flex flex-col items-center gap-2 py-10 text-center">
           <p className="text-[13px] font-medium text-fg">待办加载失败</p>
           <p className="max-w-sm text-[12px] text-fg-muted">{errorMessage(openQuery.error)}</p>

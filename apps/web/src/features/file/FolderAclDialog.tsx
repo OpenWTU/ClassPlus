@@ -1,8 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Lock, ShieldCheck, Unlock } from 'lucide-react';
+import { Lock, RefreshCw, ShieldCheck, Unlock } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
+import { InlineNotice } from '@/components/ui';
+import { Skeleton } from '@/components/ui/skeleton';
 import { useToast } from '@/components/ui/toast';
 import { api, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
@@ -150,51 +152,77 @@ export function FolderAclDialog({
         </>
       }
     >
-      <div className="space-y-3">
-        {current ? (
-          <p className="rounded-[8px] bg-surface-2 px-2.5 py-2 text-[12px] text-fg-muted">
-            当前：<span className="font-medium text-fg">{MODES.find((m) => m.value === current.mode)?.label}</span>
-            <span className="text-fg-subtle"> · 由 {current.updatedBy} 设置</span>
-          </p>
-        ) : inherited ? (
-          <p className="rounded-[8px] bg-surface-2 px-2.5 py-2 text-[12px] text-fg-muted">
-            当前继承自上级「{inherited.path || '根目录'}」：
-            <span className="font-medium text-fg">{MODES.find((m) => m.value === inherited.mode)?.label}</span>
-          </p>
-        ) : (
-          <p className="rounded-[8px] bg-surface-2 px-2.5 py-2 text-[12px] text-fg-muted">
-            {space === 'admin'
-              ? '当前跟随空间默认：同学只看得到文件名，班委可看可下'
-              : '当前跟随空间默认：本班成员可看可下，班委可改'}
-          </p>
-        )}
-
-        <div className="space-y-1.5">
-          {MODES.map((item) => {
-            const Icon = item.icon;
-            const active = mode === item.value || (!mode && current?.mode === item.value);
-            return (
-              <button
-                key={item.value}
-                type="button"
-                onClick={() => setMode(item.value)}
-                className={cn(
-                  'flex w-full items-start gap-2.5 rounded-[10px] border px-3 py-2.5 text-left transition-colors',
-                  active
-                    ? 'border-brand/40 bg-brand-soft/40'
-                    : 'border-border hover:border-brand/25 hover:bg-surface-hover',
-                )}
-              >
-                <Icon className={cn('mt-0.5 size-4 shrink-0', active ? 'text-brand' : 'text-fg-subtle')} aria-hidden />
-                <span className="min-w-0 flex-1">
-                  <span className="block text-[13px] font-medium text-fg">{item.label}</span>
-                  <span className="mt-0.5 block text-[11px] leading-relaxed text-fg-muted">{item.hint}</span>
-                </span>
-              </button>
-            );
-          })}
+      {aclQuery.isLoading ? (
+        <div className="space-y-2.5">
+          <Skeleton className="h-9 w-full rounded-[8px]" />
+          <Skeleton className="h-14 w-full rounded-[10px]" />
+          <Skeleton className="h-14 w-full rounded-[10px]" />
+          <Skeleton className="h-14 w-full rounded-[10px]" />
         </div>
-      </div>
+      ) : aclQuery.isError ? (
+        <InlineNotice
+          tone="danger"
+          title="无法读取当前权限配置"
+          action={
+            <Button
+              size="sm"
+              variant="outline"
+              leftIcon={<RefreshCw className="size-3.5" />}
+              onClick={() => void aclQuery.refetch()}
+            >
+              重试
+            </Button>
+          }
+        >
+          {errorMessage(aclQuery.error)}
+        </InlineNotice>
+      ) : (
+        <div className="space-y-3">
+          {current ? (
+            <p className="rounded-[8px] bg-surface-2 px-2.5 py-2 text-[12px] text-fg-muted">
+              当前：<span className="font-medium text-fg">{MODES.find((m) => m.value === current.mode)?.label}</span>
+              <span className="text-fg-subtle"> · 由 {current.updatedBy} 设置</span>
+            </p>
+          ) : inherited ? (
+            <p className="rounded-[8px] bg-surface-2 px-2.5 py-2 text-[12px] text-fg-muted">
+              当前继承自上级「{inherited.path || '根目录'}」：
+              <span className="font-medium text-fg">{MODES.find((m) => m.value === inherited.mode)?.label}</span>
+            </p>
+          ) : (
+            <p className="rounded-[8px] bg-surface-2 px-2.5 py-2 text-[12px] text-fg-muted">
+              {space === 'admin'
+                ? '当前跟随空间默认：同学只看得到文件名，班委可看可下'
+                : '当前跟随空间默认：本班成员可看可下，班委可改'}
+            </p>
+          )}
+
+          <div className="space-y-1.5">
+            {MODES.map((item) => {
+              const Icon = item.icon;
+              const active = mode === item.value || (!mode && current?.mode === item.value);
+              return (
+                <button
+                  key={item.value}
+                  type="button"
+                  onClick={() => setMode(item.value)}
+                  className={cn(
+                    'flex w-full items-start gap-2.5 rounded-[10px] border px-3 py-2.5 text-left transition-colors',
+                    active
+                      ? 'border-brand/40 bg-brand-soft/40'
+                      : 'border-border hover:border-brand/25 hover:bg-surface-hover',
+                  )}
+                >
+                  <Icon className={cn('mt-0.5 size-4 shrink-0', active ? 'text-brand' : 'text-fg-subtle')} aria-hidden />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[13px] font-medium text-fg">{item.label}</span>
+                    <span className="mt-0.5 block text-[11px] leading-relaxed text-fg-muted">{item.hint}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </Dialog>
   );
 }

@@ -111,11 +111,11 @@ export function QuickPollPanel({
   if (!canOfficer && activeGroups.length === 0) return null;
 
   return (
-    <Card className="p-4 space-y-4">
+    <Card className="space-y-4 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <BarChart3 className="size-4 text-[var(--cp-brand)]" />
-          <span className="text-sm font-medium">轻量投票与实时占比</span>
+          <BarChart3 className="size-4 text-brand" aria-hidden />
+          <span className="text-[14px] font-medium text-fg">轻量投票与实时占比</span>
           <Badge tone="neutral">复用互斥报名组</Badge>
         </div>
         {activeTitle && activeGroups.length > 0 ? (
@@ -132,8 +132,8 @@ export function QuickPollPanel({
 
       {activeTitle && activeGroups.length > 0 ? (
         <div className="space-y-2.5">
-          <div className="flex items-center justify-between text-xs text-[var(--cp-text-muted)]">
-            <span className="font-medium text-[var(--cp-text)]">{activeTitle}</span>
+          <div className="flex items-center justify-between text-[12px] text-fg-muted">
+            <span className="font-medium text-fg">{activeTitle}</span>
             <span className="tabular-nums">累计 {totalVotes} 人已选</span>
           </div>
           <div className="space-y-2">
@@ -142,9 +142,9 @@ export function QuickPollPanel({
               const pct = totalVotes > 0 ? Math.round((count / totalVotes) * 100) : 0;
               return (
                 <div key={g.id} className="space-y-1">
-                  <div className="flex items-center justify-between text-xs">
-                    <span>{g.name}</span>
-                    <span className="tabular-nums text-[var(--cp-text-muted)]">
+                  <div className="flex items-center justify-between text-[12px]">
+                    <span className="text-fg">{g.name}</span>
+                    <span className="tabular-nums text-fg-muted">
                       {count} 票 · {pct}%
                     </span>
                   </div>
@@ -158,19 +158,19 @@ export function QuickPollPanel({
 
       {canOfficer ? (
         <div className="space-y-2">
-          <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--cp-text-muted)]">
-            <Sparkles className="size-3.5" />
+          <div className="flex items-center gap-1.5 text-[12px] font-medium text-fg-muted">
+            <Sparkles className="size-3.5" aria-hidden />
             班委一键发起快捷投票模板
           </div>
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
             {POLL_TEMPLATES.map((tpl) => (
               <div
                 key={tpl.id}
-                className="flex flex-col justify-between gap-2 rounded-lg border border-[var(--cp-border)] bg-[var(--cp-bg-subtle)] p-3"
+                className="flex flex-col justify-between gap-2.5 rounded-[10px] border border-border bg-surface-2 p-3"
               >
                 <div className="space-y-1">
-                  <div className="text-xs font-medium">{tpl.title}</div>
-                  <div className="text-[11px] text-[var(--cp-text-muted)]">
+                  <div className="text-[13px] font-medium text-fg">{tpl.title}</div>
+                  <div className="text-[11.5px] leading-relaxed text-fg-muted">
                     {tpl.options.join(' / ')}
                   </div>
                 </div>

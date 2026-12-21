@@ -27,7 +27,7 @@ export interface DialogProps {
 }
 
 /**
- * 受控对话框。移动端从底部贴边展开，桌面端居中。
+ * 受控对话框。移动端从底部贴边展开（含手势条安全区），桌面端居中。
  * 用法：`<Dialog open={open} onOpenChange={setOpen} title="..." footer={<Button/>}>...</Dialog>`
  */
 export function Dialog({
@@ -67,13 +67,7 @@ export function Dialog({
 
     /**
      * 返回键 / 侧滑后退优先关弹窗（`W-A-70` / `W-A-71`）。
-     *
-     * 原来只监听 `Escape` —— 桌面上够用，**手机上完全失效**：
-     * Android 壳的返回键不走键盘事件，iPad 的侧滑走 `popstate`。
-     * 结果就是按返回键直接退页面、弹窗里的输入全丢。
-     *
-     * `caps.back.register` 把两条路统一到同一个栈上（见
-     * `lib/capability/caps/back.ts` 的注释），所以这里只写一次。
+     * `caps.back.register` 把 Android 返回键与 iPad 侧滑统一到同一个栈上。
      */
     const unregisterBack = caps.back.register(() => {
       if (dismissibleRef.current) onOpenChangeRef.current(false);
@@ -103,23 +97,33 @@ export function Dialog({
         aria-label={typeof title === 'string' ? title : undefined}
         tabIndex={-1}
         className={cn(
-          'relative z-10 flex max-h-[92vh] w-full flex-col animate-pop-in border border-border bg-surface shadow-pop outline-none',
+          'relative z-10 flex max-h-[92dvh] w-full flex-col overscroll-contain animate-pop-in border border-border bg-surface shadow-pop outline-none',
           'rounded-t-card sm:rounded-card',
           SIZES[size],
           className,
         )}
       >
+        {/* 移动端底部抽屉把手视觉提示 */}
+        <div className="flex justify-center pt-2 sm:hidden" aria-hidden>
+          <span className="h-1 w-9 rounded-full bg-border-strong/70" />
+        </div>
         {(title || dismissible) && (
-          <header className="flex items-start justify-between gap-4 border-b border-border px-4 py-3">
+          <header className="flex items-start justify-between gap-3 border-b border-border px-4 py-3">
             <div className="min-w-0">
-              {title ? <h2 className="truncate text-[15px] font-semibold text-fg">{title}</h2> : null}
-              {description ? <p className="mt-0.5 text-[12px] text-fg-muted">{description}</p> : null}
+              {title ? (
+                <h2 className="line-clamp-2 text-[15px] font-semibold leading-snug text-fg">
+                  {title}
+                </h2>
+              ) : null}
+              {description ? (
+                <p className="mt-0.5 text-[12px] leading-relaxed text-fg-muted">{description}</p>
+              ) : null}
             </div>
             {dismissible ? (
               <button
                 type="button"
                 onClick={() => onOpenChange(false)}
-                className="-mr-1 -mt-1 rounded-[8px] p-1.5 text-fg-subtle transition-colors hover:bg-surface-hover hover:text-fg"
+                className="-mr-1.5 -mt-1 flex size-9 shrink-0 items-center justify-center rounded-[8px] text-fg-subtle transition-colors hover:bg-surface-hover hover:text-fg"
                 aria-label="关闭"
               >
                 <X className="size-4" />
@@ -127,9 +131,21 @@ export function Dialog({
             ) : null}
           </header>
         )}
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">{children}</div>
+        <div
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4"
+          style={
+            footer
+              ? undefined
+              : { paddingBottom: 'calc(1rem + var(--cp-safe-bottom, 0px))' }
+          }
+        >
+          {children}
+        </div>
         {footer ? (
-          <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-3">
+          <footer
+            className="flex flex-wrap items-center justify-end gap-2 border-t border-border bg-surface px-4 py-3 sm:rounded-b-card"
+            style={{ paddingBottom: 'calc(0.75rem + var(--cp-safe-bottom, 0px))' }}
+          >
             {footer}
           </footer>
         ) : null}

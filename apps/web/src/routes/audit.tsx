@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Ban, FileSearch, Lock, RefreshCw, RotateCcw, Search } from 'lucide-react';
+import { Ban, Check, Copy, Eye, FileSearch, Lock, RefreshCw, RotateCcw, Search } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { DataTable, type Column } from '@/components/DataTable';
 import { PageHeader } from '@/components/PageHeader';
@@ -8,12 +8,14 @@ import {
   Badge,
   Button,
   Card,
+  Dialog,
   EmptyState,
   FilterBar,
   InlineNotice,
   Input,
   PageContainer,
   Select,
+  useToast,
 } from '@/components/ui';
 import { ApiError, api, errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -104,44 +106,18 @@ function hasDetail(row: AuditRow): boolean {
       : Boolean(row.ip);
 }
 
-function DetailCell({ row }: { row: AuditRow }) {
-  const payload = useMemo(
-    () => ({ before: row.before ?? null, after: row.after ?? null, ip: row.ip ?? null }),
-    [row.before, row.after, row.ip],
-  );
-  const text = useMemo(() => {
-    try {
-      return JSON.stringify(payload, null, 2);
-    } catch {
-      return String(payload);
-    }
-  }, [payload]);
-
-  if (!hasDetail(row)) return <span className="text-[12px] text-fg-subtle">—</span>;
-
-  return (
-    <details className="group">
-      <summary
-        className={cn(
-          'inline-flex min-h-9 cursor-pointer list-none items-center gap-1 text-[12px] font-medium text-brand',
-          'hover:underline [&::-webkit-details-marker]:hidden',
-        )}
-      >
-        <span className="group-open:hidden">查看变更</span>
-        <span className="hidden group-open:inline">收起</span>
-      </summary>
-      <pre
-        className="mt-1 max-h-56 max-w-[75vw] overflow-auto rounded-[8px] border border-border bg-surface-2 p-2 font-mono text-[11px] leading-relaxed text-fg-muted sm:max-w-[42ch]"
-        style={{ scrollbarWidth: 'thin' }}
-      >
-        {text}
-      </pre>
-    </details>
-  );
+function formatJson(value: unknown): string {
+  if (value === null || value === undefined) return '无';
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch {
+    return String(value);
+  }
 }
 
-/** 审计查询 `/audit`（全端响应式重构版） */
+/** 审计查询 `/audit`（全端响应式重构版，变更详情走独立三级弹窗） */
 export function AuditPage() {
+  const toast = useToast();
   const { platform, canManage } = useAuth();
   const allowed = platform || canManage;
 
@@ -150,6 +126,8 @@ export function AuditPage() {
   const [actorInput, setActorInput] = useState('');
   const [actorSno, setActorSno] = useState('');
   const [page, setPage] = useState(1);
+  const [detailRow, setDetailRow] = useState<AuditRow | null>(null);
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -158,6 +136,10 @@ export function AuditPage() {
     }, 300);
     return () => window.clearTimeout(timer);
   }, [actorInput]);
+
+  useEffect(() => {
+    setCopied(false);
+  }, [detailRow?.id]);
 
   const filters = { action, actorSno, targetType, page };
 
@@ -193,6 +175,29 @@ export function AuditPage() {
   const filtered = Boolean(action || actorSno || targetType);
   const forbidden =
     !allowed || (auditQuery.error instanceof ApiError && auditQuery.error.status === 403);
+
+  const copyDetailJson = async () => {
+    if (!detailRow) return;
+    const payload = {
+      id: detailRow.id,
+      createdAt: detailRow.createdAt,
+      actorSno: detailRow.actorSno,
+      action: detailRow.action,
+      targetType: detailRow.targetType,
+      targetId: detailRow.targetId,
+      ip: detailRow.ip,
+      before: detailRow.before ?? null,
+      after: detailRow.after ?? null,
+    };
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
+      setCopied(true);
+      toast.success('已复制审计详情 JSON');
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      toast.error('复制失败，请手动选中复制');
+    }
+  };
 
   const columns: Column<AuditRow>[] = [
     {
@@ -243,7 +248,22 @@ export function AuditPage() {
     {
       key: 'detail',
       header: '详情',
-      cell: (row) => <DetailCell row={row} />,
+      align: 'right',
+      width: '104px',
+      cell: (row) =>
+        hasDetail(row) ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-9 sm:h-8"
+            leftIcon={<Eye className="size-3.5" />}
+            onClick={() => setDetailRow(row)}
+          >
+            查看变更
+          </Button>
+        ) : (
+          <span className="text-[12px] text-fg-subtle">—</span>
+        ),
     },
   ];
 
@@ -379,6 +399,69 @@ export function AuditPage() {
           当前身份没有查询审计的权限
         </p>
       ) : null}
+
+      <Dialog
+        open={Boolean(detailRow)}
+        onOpenChange={(open) => {
+          if (!open) setDetailRow(null);
+        }}
+        title="审计变更详情"
+        description={detailRow ? `${detailRow.action} · ${fmtTimestamp(detailRow.createdAt)}` : undefined}
+        size="xl"
+        footer={
+          <>
+            <Button
+              variant="outline"
+              leftIcon={copied ? <Check className="size-4 text-success" /> : <Copy className="size-4" />}
+              onClick={() => void copyDetailJson()}
+            >
+              {copied ? '已复制' : '复制 JSON'}
+            </Button>
+            <Button onClick={() => setDetailRow(null)}>关闭</Button>
+          </>
+        }
+      >
+        {detailRow ? (
+          <div className="space-y-4">
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="rounded-[8px] border border-border bg-surface-2 px-2.5 py-1.5">
+                <p className="text-[11px] text-fg-subtle">操作人</p>
+                <p className="font-mono text-[12px] text-fg">{detailRow.actorSno ?? '系统'}</p>
+              </div>
+              <div className="rounded-[8px] border border-border bg-surface-2 px-2.5 py-1.5">
+                <p className="text-[11px] text-fg-subtle">动作</p>
+                <p className="truncate font-mono text-[12px] text-fg">{detailRow.action}</p>
+              </div>
+              <div className="rounded-[8px] border border-border bg-surface-2 px-2.5 py-1.5">
+                <p className="text-[11px] text-fg-subtle">目标对象</p>
+                <p className="truncate font-mono text-[12px] text-fg">
+                  {detailRow.targetType}
+                  {detailRow.targetId ? ` · ${detailRow.targetId}` : ''}
+                </p>
+              </div>
+              <div className="rounded-[8px] border border-border bg-surface-2 px-2.5 py-1.5">
+                <p className="text-[11px] text-fg-subtle">来源 IP</p>
+                <p className="font-mono text-[12px] text-fg">{detailRow.ip ?? '—'}</p>
+              </div>
+            </div>
+
+            <div className="grid gap-3 md:grid-cols-2">
+              <div className="min-w-0 space-y-1.5">
+                <p className="text-[12px] font-medium text-fg-muted">变更前（Before）</p>
+                <pre className="max-h-72 overflow-auto rounded-[10px] border border-border bg-surface-2 p-3 font-mono text-[11.5px] leading-relaxed text-fg-muted">
+                  {formatJson(detailRow.before)}
+                </pre>
+              </div>
+              <div className="min-w-0 space-y-1.5">
+                <p className="text-[12px] font-medium text-fg-muted">变更后（After）</p>
+                <pre className="max-h-72 overflow-auto rounded-[10px] border border-border bg-surface-2 p-3 font-mono text-[11.5px] leading-relaxed text-fg">
+                  {formatJson(detailRow.after)}
+                </pre>
+              </div>
+            </div>
+          </div>
+        ) : null}
+      </Dialog>
     </PageContainer>
   );
 }

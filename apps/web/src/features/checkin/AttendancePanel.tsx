@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, ChevronDown, Gavel, Hourglass, ListChecks, UserCog } from 'lucide-react';
+import { Check, ChevronDown, Gavel, Hourglass, ListChecks, Search, UserCog, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { cn } from '@/lib/cn';
 import { DataTable, type Column } from '@/components/DataTable';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
+import { Input } from '@/components/ui/input';
 import { Tabs } from '@/components/ui/tabs';
 import { useToast } from '@/components/ui/toast';
 import { ApiError, errorMessage } from '@/lib/api';
@@ -68,14 +69,6 @@ export interface AttendancePanelProps {
    *
    * 口径 = **已签到但还没有任何有效签退记录**的人数，与签退窗口是否关闭无关。
    * `null` 表示不该显示这张卡（活动没开签退 / 明细还没到）。
-   *
-   * ⚠️ 2026-12-07 修：原来这里回填的是后端 `checkoutMissing === true` 的行数，
-   * 而那个字段的语义是「**签退窗口已过**仍未签退」（见 checkin.service 的
-   * `checkoutOverdue && !checkedOutAt`，结算也依赖它）。
-   * 结果就是：晚自习 21:00 结束、签退窗口到 21:15，21:08 时全班 3 人没签退，
-   * 卡片却显示「未签退 0 人」—— 因为窗口还没关，后端不会标 checkoutMissing。
-   * 从用户视角看就是荒谬的：明明有人没签退，你告诉我 0。
-   * 现在改成前端自己数，窗口内外都给真实数字，只把「还能不能补」交给 hint 说明。
    */
   onCheckoutMissingChange?: (missing: number | null) => void;
 }
@@ -86,15 +79,7 @@ function rowKeyOf(row: AttendanceRow): string {
 }
 
 /**
- * 考勤表：状态筛选 + 表格（桌面）/ 卡片（<768）+ 改判 + **审批**（契约 §3）。
- *
- * 审批列按 `reviewStatus` 渲染：
- *  - `pending`（黄）→ [通过] [驳回]
- *  - `approved` → 「已通过」+ [作废]
- *  - `rejected`（红）→ [恢复]
- *  - `revoked`（灰）→ [恢复]
- *  `rejected` 与 `revoked` 语义不同（补签被驳回 / 本次打卡作废），文案不合并。
- *  自己的记录不能自审：后端回 403 `self_review`，前端直接把按钮置灰。
+ * 考勤表：状态筛选 + 姓名/学号检索 + 表格（桌面）/ 卡片（<768）+ 改判 + **审批**（契约 §3）。
  */
 export function AttendancePanel({
   activity,
@@ -109,6 +94,7 @@ export function AttendancePanel({
   const mySno = user?.sno ?? null;
 
   const [filter, setFilter] = useState<FilterValue>('all');
+  const [keyword, setKeyword] = useState('');
   const [target, setTarget] = useState<AttendanceRow | null>(null);
   /** 「改判」目标：走 PATCH 只改判定，不改签到时间（与「代签」分开） */
   const [overrideTarget, setOverrideTarget] = useState<AttendanceRow | null>(null);
@@ -135,12 +121,11 @@ export function AttendancePanel({
   const markDisabled = DEAD_STATUSES.includes(activity.status);
 
   /**
-   * 切活动时复位筛选/改判目标/详情浮层/批量勾选。
-   * 一样是「路由换参数不重挂载」的坑：`target` 留着上个活动的人时，
-   * 对话框打开会对着错误的活动提交改判。
+   * 切活动时复位筛选/检索/改判目标/详情浮层/批量勾选。
    */
   useEffect(() => {
     setFilter('all');
+    setKeyword('');
     setTarget(null);
     setOverrideTarget(null);
     setMarkOpen(false);
@@ -155,7 +140,19 @@ export function AttendancePanel({
     () => rows.filter((row) => row.reviewStatus === 'pending'),
     [rows],
   );
-  const filtered = useMemo(() => rows.filter((row) => matches(row, filter)), [rows, filter]);
+  const trimmedKeyword = keyword.trim();
+  const filtered = useMemo(() => {
+    const q = trimmedKeyword.toLowerCase();
+    return rows.filter((row) => {
+      if (!matches(row, filter)) return false;
+      if (!q) return true;
+      return (
+        row.name.toLowerCase().includes(q) ||
+        row.personSno.toLowerCase().includes(q) ||
+        (row.remark ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [rows, filter, trimmedKeyword]);
   /** 活动是否开了签退。纯读 policy，提前算出来给页签/统计/卡片共用 */
   const allowCheckout = Boolean(activity.policy?.allowCheckout);
 
@@ -165,13 +162,6 @@ export function AttendancePanel({
     [rows],
   );
 
-  /**
-   * 每个页签的条数。
-   *
-   * 班委扫一眼就知道该点哪个：迟到 3 / 未签到 1 / 未签退 12，
-   * 不用逐个页签点开数。只给"要处理"的页签挂数字，
-   * 全部/已签到/请假不挂 —— 七个药丸每个都带数字，320px 上就没有一行放得下了。
-   */
   const filterCounts = useMemo(() => {
     const counts: Record<FilterValue, number> = {
       all: rows.length,
@@ -198,24 +188,16 @@ export function AttendancePanel({
     [detail, rows],
   );
 
-  // 顶部「待审 N」以明细为准（`activity.stats.pending` 旧后端没有）
   useEffect(() => {
     onPendingChange?.(attendance.data ? pendingRows.length : null);
   }, [attendance.data, pendingRows.length, onPendingChange]);
 
-  /**
-   * 顶部「未签退 N」同样以明细为准（`stats.checkoutMissing` 后端没有这个字段）。
-   *
-   * 活动没开签退（`policy.allowCheckout === false`）时传 `null`：
-   * 那种活动本来就没有"签退"这个环节，卡片不该出现 —— 显示「未签退 31 人」会很吓人。
-   */
   useEffect(() => {
     onCheckoutMissingChange?.(
       attendance.data && allowCheckout ? awaitingCheckoutCount : null,
     );
   }, [attendance.data, allowCheckout, awaitingCheckoutCount, onCheckoutMissingChange]);
 
-  // 行被筛掉/刷新掉后收起浮层，避免浮层挂在已经不存在的行上
   useEffect(() => {
     if (detail && !detailRow) setDetail(null);
   }, [detail, detailRow]);
@@ -232,7 +214,6 @@ export function AttendancePanel({
       void queryClient.invalidateQueries({ queryKey: checkinKeys.attendance(activity.id) });
       void queryClient.invalidateQueries({ queryKey: checkinKeys.detail(activity.id), exact: true });
       void queryClient.invalidateQueries({ queryKey: checkinKeys.listPrefix });
-      // 顶部「风险 N」来自 /risks，审批状态变化会影响风险归属，一起刷
       void queryClient.invalidateQueries({ queryKey: checkinKeys.risks(activity.id) });
       toast.success(REVIEW_DONE_LABEL[vars.decision], `${vars.row.name} · ${vars.row.personSno}`);
       setNoteTarget(null);
@@ -267,11 +248,6 @@ export function AttendancePanel({
     runDecision(row, decision);
   };
 
-  /**
-   * 批量模式下在最前面插一列勾选框。
-   * 只给移动卡片加勾选是不够的 —— 桌面表格是主战场（班委多在电脑上点名），
-   * 那条路径没有勾选框就选不了人，批量条永远不出现（`count === 0` 时它是 null）。
-   */
   const columns: Column<AttendanceRow>[] = [
     ...(batchMode
       ? [
@@ -365,7 +341,6 @@ export function AttendancePanel({
       align: 'center',
       cell: (row) => {
         const ext2 = row as AttendanceRowExt;
-        // 两行分开：上=签到方式，下=签退方式（原来只显示签到那一半）
         return (
           <span className="text-[12px] leading-tight">
             <span className="block text-fg-muted">{row.methodLabel ?? '—'}</span>
@@ -394,7 +369,6 @@ export function AttendancePanel({
       cell: (row) => {
         const key = rowKeyOf(row);
         const open = detail?.key === key;
-        // 占位行（未签到）没有任何定位/风险/审批留痕，不给一个点开全是「—」的按钮
         if (!row.recordId) {
           return <span className="text-[12px] text-fg-subtle">—</span>;
         }
@@ -417,7 +391,6 @@ export function AttendancePanel({
               setDetail((prev) => (prev && prev.key === key ? null : { key, anchor }));
             }}
           >
-            {/* 中等宽度只留图标（+ 箭头），lg 以上才出「详情」两个字，给表格省宽度 */}
             <span className="hidden lg:inline">详情</span>
           </Button>
         );
@@ -477,16 +450,15 @@ export function AttendancePanel({
     },
   ];
 
-  /**
-   * 页签数据：活动没开签退时不渲染「未签退」——那种活动本来就没有签退环节，
-   * 留一个永远 0 的页签只会让人怀疑是不是坏了。
-   */
   const filterItems = useMemo(
     () =>
       FILTERS.filter((item) => item.value !== 'checkout-missing' || allowCheckout).map((item) => {
         const n = filterCounts[item.value];
-        const showCount = item.value === 'pending' || item.value === 'late' ||
-          item.value === 'absent' || item.value === 'checkout-missing';
+        const showCount =
+          item.value === 'pending' ||
+          item.value === 'late' ||
+          item.value === 'absent' ||
+          item.value === 'checkout-missing';
         return {
           value: item.value,
           label: item.label,
@@ -504,10 +476,12 @@ export function AttendancePanel({
     [allowCheckout, filterCounts],
   );
 
+  const hasFilterOrSearch = filter !== 'all' || Boolean(trimmedKeyword);
+
   const footer = (
     <p className="text-[12px] text-fg-muted">
       应到 {activity.stats?.total ?? 0} 人 · 共 {rows.length} 行
-      {filter === 'all' ? '' : ` · 当前筛选 ${filtered.length} 行`}
+      {hasFilterOrSearch ? ` · 当前筛选 ${filtered.length} 行` : ''}
       {pendingRows.length > 0 ? ` · 待审 ${pendingRows.length} 条` : ''}
       {markDisabled ? ' · 活动已结束/取消，无法改判或审批' : ''}
     </p>
@@ -524,7 +498,6 @@ export function AttendancePanel({
         <h3 className="text-fg">考勤明细</h3>
         <Tabs
           variant="pill"
-          /* 七个页签在 320px 上放不下一行，换行而不是横滚（横滚没有提示，等于藏起来） */
           className="flex-wrap [&>button]:h-10 sm:[&>button]:h-8"
           items={filterItems}
           value={filter}
@@ -551,9 +524,32 @@ export function AttendancePanel({
         </div>
       ) : null}
 
-      {/* 批量代签入口：班委在教室里要一次点几十人，逐个点不现实 */}
+      {/* 检索栏 + 批量代签入口 */}
       {canManage ? (
         <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-[200px] flex-1 sm:max-w-[280px]">
+            <Search
+              className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-fg-subtle"
+              aria-hidden
+            />
+            <Input
+              value={keyword}
+              onChange={(event) => setKeyword(event.target.value)}
+              placeholder="按姓名、学号或备注查找…"
+              aria-label="按姓名或学号筛选考勤明细"
+              className="h-11 pr-8 pl-8 text-[13px] sm:h-8 sm:text-[12.5px]"
+            />
+            {keyword ? (
+              <button
+                type="button"
+                onClick={() => setKeyword('')}
+                aria-label="清空搜索"
+                className="absolute top-1/2 right-1.5 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded text-fg-subtle hover:bg-surface-hover hover:text-fg"
+              >
+                <X className="size-3.5" />
+              </button>
+            ) : null}
+          </div>
           <Button
             variant={batchMode ? 'primary' : 'outline'}
             size="sm"
@@ -585,7 +581,6 @@ export function AttendancePanel({
 
       {batchMode ? (
         <>
-          {/* 一个人都没选时 BatchMarkBar 自己返回 null，这里补一句「接下来做什么」 */}
           {selected.length === 0 ? (
             <p className="rounded-card border border-border bg-surface-2 px-3 py-2.5 text-[12px] text-fg-muted">
               勾选左侧方框选人，或用上面的「全选当前 {filtered.length} 人」。选好后会出现「批量签到 / 批量签退」。
@@ -627,7 +622,26 @@ export function AttendancePanel({
           loading={attendance.isLoading}
           error={attendance.isError ? errorMessage(attendance.error) : null}
           onRetry={() => void attendance.refetch()}
-          empty={<EmptyState size="sm" title="没有符合筛选条件的学生" />}
+          empty={
+            <EmptyState
+              size="sm"
+              title="没有符合筛选条件的学生"
+              action={
+                hasFilterOrSearch ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setFilter('all');
+                      setKeyword('');
+                    }}
+                  >
+                    重置筛选
+                  </Button>
+                ) : undefined
+              }
+            />
+          }
           footer={footer}
         />
       )}
@@ -637,7 +651,6 @@ export function AttendancePanel({
         onOpenChange={setMarkOpen}
         activityId={activity.id}
         row={target}
-        // 活动没开签退时不显示「代签退」选项
         allowCheckout={Boolean(activity.policy?.allowCheckout)}
       />
 
@@ -667,4 +680,3 @@ export function AttendancePanel({
     </section>
   );
 }
-

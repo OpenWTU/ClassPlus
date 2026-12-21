@@ -1,5 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Archive, CheckCircle2, Clock3, FolderArchive, Play, RefreshCw } from 'lucide-react';
+import { Link } from '@tanstack/react-router';
+import {
+  Archive,
+  CheckCircle2,
+  Clock3,
+  ExternalLink,
+  FolderArchive,
+  FolderOpen,
+  Play,
+  RefreshCw,
+} from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { DataTable, type Column } from '@/components/DataTable';
 import { PageHeader } from '@/components/PageHeader';
@@ -69,7 +79,8 @@ function todayYmd(): string {
 
 /**
  * 考勤归档运维页（`/archive`）：
- * 补齐后端已实现但前端缺失的 `GET /archive/status` 与 `POST /archive/run`。
+ * 补齐后端已实现但前端缺失的 `GET /archive/status` 与 `POST /archive/run`，
+ * 并直连签到活动详情（`/checkin/$activityId`）与班级文件区（`/files`）。
  */
 export function ArchivePage() {
   const toast = useToast();
@@ -128,7 +139,14 @@ export function ArchivePage() {
       header: '签到活动',
       cell: (row) => (
         <div className="min-w-0">
-          <p className="truncate font-medium text-fg">{row.title}</p>
+          <Link
+            to="/checkin/$activityId"
+            params={{ activityId: row.activityId }}
+            className="inline-flex max-w-full items-center gap-1 font-medium text-fg transition-colors hover:text-brand hover:underline"
+          >
+            <span className="truncate">{row.title}</span>
+            <ExternalLink className="size-3 shrink-0 text-fg-subtle" aria-hidden />
+          </Link>
           <p className="mt-0.5 text-[11.5px] text-fg-subtle">
             类型：{row.type} · 结束：{formatDateTime(row.endAt)}
           </p>
@@ -157,10 +175,21 @@ export function ArchivePage() {
       header: '归档目录',
       hideBelow: 'md',
       cell: (row) => (
-        <span className="inline-flex items-center gap-1 text-[12px] text-fg-muted">
-          <FolderArchive className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />
-          <span className="truncate">{row.folder || '—'}</span>
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="inline-flex min-w-0 items-center gap-1 text-[12px] text-fg-muted">
+            <FolderArchive className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />
+            <span className="truncate">{row.folder || '—'}</span>
+          </span>
+          {row.archived ? (
+            <Link
+              to="/files"
+              className="inline-flex shrink-0 items-center gap-0.5 text-[11.5px] font-medium text-brand hover:underline"
+            >
+              <FolderOpen className="size-3" aria-hidden />
+              去文件区
+            </Link>
+          ) : null}
+        </div>
       ),
     },
     {
@@ -204,6 +233,12 @@ export function ArchivePage() {
         description="核查每日考勤表自动归档状态，支持按日期手动补跑归档任务"
         actions={
           <>
+            <Link to="/files">
+              <Button size="sm" variant="outline">
+                <FolderOpen className="size-3.5" aria-hidden />
+                打开文件区
+              </Button>
+            </Link>
             <Button
               size="sm"
               variant="outline"
@@ -258,9 +293,16 @@ export function ArchivePage() {
           tone={lastResult.failed > 0 ? 'warning' : 'success'}
           title={`手动归档执行结果（${lastResult.date}）`}
           action={
-            <Button size="sm" variant="ghost" onClick={() => setLastResult(null)}>
-              关闭
-            </Button>
+            <div className="flex items-center gap-1.5">
+              <Link to="/files">
+                <Button size="sm" variant="outline">
+                  查看归档文件
+                </Button>
+              </Link>
+              <Button size="sm" variant="ghost" onClick={() => setLastResult(null)}>
+                关闭
+              </Button>
+            </div>
           }
         >
           新增归档 {lastResult.archived} 份，跳过已存在 {lastResult.skipped} 份，失败{' '}

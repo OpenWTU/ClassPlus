@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Award,
   Building2,
+  CalendarRange,
   Download,
   Printer,
   Share2,
@@ -242,7 +243,7 @@ export function OverviewDigestSection({ classCode, onSelectClass }: OverviewDige
         }
       >
         {digestQuery.isPending ? (
-          <Card className="p-4 space-y-3">
+          <Card className="space-y-3 p-4">
             <Skeleton className="h-16 w-full" />
             <Skeleton className="h-24 w-full" />
           </Card>
@@ -252,50 +253,86 @@ export function OverviewDigestSection({ classCode, onSelectClass }: OverviewDige
           </InlineNotice>
         ) : digest ? (
           <div className="space-y-4">
-            <div className="grid grid-cols-[repeat(auto-fit,minmax(0,1fr))] gap-3 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <Card className="p-3.5">
-                <div className="text-xs text-[var(--cp-text-muted)]">周期综合出勤率</div>
-                <div className="mt-1 text-2xl font-semibold tabular-nums">
+                <div className="text-[12px] text-fg-muted">周期综合出勤率</div>
+                <div className="mt-1 text-2xl font-semibold tabular-nums text-fg">
                   {pct(digest.attendanceRate)}
                 </div>
-                <div className="mt-1 text-xs text-[var(--cp-text-muted)]">
+                <div className="mt-1 text-[11.5px] text-fg-subtle">
                   {digest.checkedTotal} / {digest.dueTotal} 人次（{digest.activitiesCount} 场）
                 </div>
               </Card>
               <Card className="p-3.5">
-                <div className="text-xs text-[var(--cp-text-muted)]">考勤异常分布</div>
-                <div className="mt-1 text-lg font-semibold tabular-nums">
+                <div className="text-[12px] text-fg-muted">考勤异常分布</div>
+                <div className="mt-1 text-[17px] font-semibold tabular-nums text-fg">
                   迟到 {digest.lateCount} · 请假 {digest.leaveCount}
                 </div>
-                <div className="mt-1 text-xs text-[var(--cp-text-muted)]">
+                <div className="mt-1 text-[11.5px] text-fg-subtle">
                   缺勤 {digest.absentCount} 人次 · 风险 {digest.riskCount} 条
                 </div>
               </Card>
               <Card className="p-3.5">
-                <div className="text-xs text-[var(--cp-text-muted)]">积分净变动</div>
-                <div className="mt-1 text-2xl font-semibold tabular-nums">
+                <div className="text-[12px] text-fg-muted">积分净变动</div>
+                <div className="mt-1 text-2xl font-semibold tabular-nums text-fg">
                   {digest.scoreDeltaNet >= 0 ? `+${digest.scoreDeltaNet}` : digest.scoreDeltaNet}
                 </div>
-                <div className="mt-1 text-xs text-[var(--cp-text-muted)]">
+                <div className="mt-1 text-[11.5px] text-fg-subtle">
                   加分 +{digest.scorePositiveTotal} / 扣分 {digest.scoreNegativeTotal}
                 </div>
               </Card>
               <Card className="p-3.5">
-                <div className="text-xs text-[var(--cp-text-muted)]">低出勤预警（&lt;80%）</div>
-                <div className="mt-1 text-2xl font-semibold tabular-nums">
+                <div className="text-[12px] text-fg-muted">低出勤预警（&lt;80%）</div>
+                <div className="mt-1 text-2xl font-semibold tabular-nums text-fg">
                   {digest.lowAttendanceAlerts.length} 人
                 </div>
-                <div className="mt-1 text-xs text-[var(--cp-text-muted)]">
+                <div className="mt-1 text-[11.5px] text-fg-subtle">
                   在册 {digest.totalMembers} 人
                 </div>
               </Card>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-              <Card className="p-4 space-y-3">
+            {digest.dailyTrend.length > 0 ? (
+              <Card className="space-y-3 p-4">
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5 text-sm font-medium">
-                    <AlertTriangle className="size-4 text-amber-500" />
+                  <div className="flex items-center gap-1.5 text-[13.5px] font-medium text-fg">
+                    <CalendarRange className="size-4 text-brand" aria-hidden />
+                    每日出勤趋势（最近 {Math.min(9, digest.dailyTrend.length)} / 共 {digest.dailyTrend.length} 个活跃日）
+                  </div>
+                  <span className="text-[11.5px] text-fg-subtle">按实到 / 应到计</span>
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                  {digest.dailyTrend.slice(-9).map((pt) => (
+                    <div
+                      key={pt.date}
+                      className="space-y-1.5 rounded-[10px] border border-border bg-surface-2/60 px-3 py-2"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[12px]">
+                        <span className="font-mono font-medium text-fg">{pt.date.slice(5)}</span>
+                        <span className="tabular-nums text-fg-muted">
+                          {pt.checked}/{pt.due} · {pct(pt.rate)}
+                        </span>
+                      </div>
+                      <Progress value={Math.round(pt.rate * 100)} />
+                      <div className="flex items-center justify-between text-[11px] text-fg-subtle">
+                        <span>{pt.activities} 场活动</span>
+                        {pt.risks > 0 ? (
+                          <span className="text-warning">风险 {pt.risks}</span>
+                        ) : (
+                          <span>无风险</span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </Card>
+            ) : null}
+
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <Card className="space-y-3 p-4">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5 text-[13.5px] font-medium text-fg">
+                    <AlertTriangle className="size-4 text-warning" aria-hidden />
                     低出勤预警名单
                   </div>
                   <Badge tone={digest.lowAttendanceAlerts.length > 0 ? 'warning' : 'success'}>
@@ -303,19 +340,19 @@ export function OverviewDigestSection({ classCode, onSelectClass }: OverviewDige
                   </Badge>
                 </div>
                 {digest.lowAttendanceAlerts.length === 0 ? (
-                  <p className="text-xs text-[var(--cp-text-muted)]">
+                  <p className="text-[12px] text-fg-muted">
                     近 {digest.days} 天内没有个人出勤率低于 80% 的同学。
                   </p>
                 ) : (
                   <div className="space-y-2">
                     {digest.lowAttendanceAlerts.map((item) => (
                       <div key={item.sno} className="space-y-1">
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="font-medium">
+                        <div className="flex items-center justify-between gap-2 text-[12px]">
+                          <span className="min-w-0 truncate font-medium text-fg">
                             {item.name}{' '}
-                            <span className="text-[var(--cp-text-muted)]">{item.sno}</span>
+                            <span className="font-mono text-fg-subtle">{item.sno}</span>
                           </span>
-                          <span className="tabular-nums text-amber-600 dark:text-amber-400">
+                          <span className="shrink-0 tabular-nums text-warning">
                             {item.attended}/{item.due} ({pct(item.rate)})
                           </span>
                         </div>
@@ -326,31 +363,31 @@ export function OverviewDigestSection({ classCode, onSelectClass }: OverviewDige
                 )}
               </Card>
 
-              <Card className="p-4 space-y-3">
+              <Card className="space-y-3 p-4">
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5 text-sm font-medium">
-                    <Award className="size-4 text-emerald-500" />
+                  <div className="flex items-center gap-1.5 text-[13.5px] font-medium text-fg">
+                    <Award className="size-4 text-success" aria-hidden />
                     周期积分之星 Top 5
                   </div>
-                  <TrendingUp className="size-4 text-[var(--cp-text-muted)]" />
+                  <TrendingUp className="size-4 text-fg-subtle" aria-hidden />
                 </div>
                 {digest.topScoreEarners.length === 0 ? (
-                  <p className="text-xs text-[var(--cp-text-muted)]">
+                  <p className="text-[12px] text-fg-muted">
                     近 {digest.days} 天暂无正向积分记录。
                   </p>
                 ) : (
-                  <div className="divide-y divide-[var(--cp-border)]">
+                  <div className="divide-y divide-border">
                     {digest.topScoreEarners.map((earner, idx) => (
                       <div
                         key={earner.sno}
-                        className="flex items-center justify-between py-2 text-xs first:pt-0 last:pb-0"
+                        className="flex items-center justify-between gap-2 py-2 text-[12px] first:pt-0 last:pb-0"
                       >
-                        <div className="flex items-center gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
                           <Badge tone={idx === 0 ? 'brand' : 'neutral'}>#{idx + 1}</Badge>
-                          <span className="font-medium">{earner.name}</span>
-                          <span className="text-[var(--cp-text-muted)]">{earner.sno}</span>
+                          <span className="truncate font-medium text-fg">{earner.name}</span>
+                          <span className="shrink-0 font-mono text-fg-subtle">{earner.sno}</span>
                         </div>
-                        <span className="font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+                        <span className="shrink-0 font-semibold tabular-nums text-success">
                           +{earner.delta}
                         </span>
                       </div>
@@ -372,15 +409,15 @@ export function OverviewDigestSection({ classCode, onSelectClass }: OverviewDige
             {cross.classes.map((cls) => (
               <Card
                 key={cls.classCode}
-                className="p-4 space-y-3 transition-colors hover:border-[var(--cp-brand)]"
+                className="space-y-3 p-4 transition-colors hover:border-brand"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 font-medium truncate">
-                      <Building2 className="size-4 shrink-0 text-[var(--cp-brand)]" />
+                    <div className="flex items-center gap-1.5 truncate font-medium text-fg">
+                      <Building2 className="size-4 shrink-0 text-brand" aria-hidden />
                       <span className="truncate">{cls.className}</span>
                     </div>
-                    <div className="text-xs text-[var(--cp-text-muted)]">
+                    <div className="text-[12px] text-fg-subtle">
                       {cls.classCode} · {cls.totalMembers} 人
                     </div>
                   </div>
@@ -389,7 +426,7 @@ export function OverviewDigestSection({ classCode, onSelectClass }: OverviewDige
                   </Badge>
                 </div>
                 <Progress value={Math.round(cls.attendanceRate * 100)} />
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--cp-text-muted)]">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-fg-muted">
                   <span>进行中 {cls.activitiesActive}</span>
                   <span>待审签 {cls.pendingReview}</span>
                   <span>待批假 {cls.pendingLeaves}</span>

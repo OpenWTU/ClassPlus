@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CalendarX, Send } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { CalendarX, Search, Send, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
-import { Field } from '@/components/ui/input';
+import { Field, Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/components/ui/toast';
 import { api, errorMessage } from '@/lib/api';
@@ -64,6 +64,7 @@ export function LeaveFormDialog({ open, onOpenChange, classCode, snos }: LeaveFo
   const [pickedIds, setPickedIds] = useState<string[]>([]);
   /** 班委批量：勾选的学号；空表示只给自己请 */
   const [pickedSnos, setPickedSnos] = useState<string[]>(snos ?? []);
+  const [personSearch, setPersonSearch] = useState('');
   const [reason, setReason] = useState('');
   const [errors, setErrors] = useState<FormErrors>({});
 
@@ -72,6 +73,7 @@ export function LeaveFormDialog({ open, onOpenChange, classCode, snos }: LeaveFo
     if (!open) return;
     setPickedIds([]);
     setPickedSnos(snos ?? []);
+    setPersonSearch('');
     setReason('');
     setErrors({});
   }, [open, snos]);
@@ -169,6 +171,15 @@ export function LeaveFormDialog({ open, onOpenChange, classCode, snos }: LeaveFo
     staleTime: 60_000,
   });
 
+  const allPersons = useMemo(() => personsQuery.data ?? [], [personsQuery.data]);
+  const filteredPersons = useMemo(() => {
+    const q = personSearch.trim().toLowerCase();
+    if (!q) return allPersons;
+    return allPersons.filter(
+      (p) => p.name.toLowerCase().includes(q) || p.sno.toLowerCase().includes(q),
+    );
+  }, [allPersons, personSearch]);
+
   const mutation = useMutation({
     mutationFn: (vars: SubmitVars) => leaveApi.create(classCode, vars.body),
     onSuccess: (_result, vars) => {
@@ -244,49 +255,99 @@ export function LeaveFormDialog({ open, onOpenChange, classCode, snos }: LeaveFo
             error={errors.persons}
             hint={`不选就是给自己请；一次最多选择 ${PERSON_MAX} 位同学`}
           >
-            <div className="max-h-40 space-y-1 overflow-y-auto rounded-[10px] border border-border bg-surface-2/50 p-2">
-              {(personsQuery.data ?? []).length === 0 ? (
-                <p className="px-2 py-2 text-[12px] text-fg-subtle">没有可选的成员。</p>
-              ) : (
-                (personsQuery.data ?? []).map((person) => {
-                  const checked = pickedSnos.includes(person.sno);
-                  return (
-                    <label
-                      key={person.sno}
-                      className={`flex cursor-pointer items-center gap-2.5 rounded-[8px] px-2 py-1.5 text-[13px] ${
-                        checked ? 'bg-brand/10 text-fg' : 'text-fg-muted hover:bg-surface'
-                      }`}
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative min-w-[160px] flex-1">
+                  <Search
+                    className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-fg-subtle"
+                    aria-hidden
+                  />
+                  <Input
+                    value={personSearch}
+                    onChange={(e) => setPersonSearch(e.target.value)}
+                    placeholder="按姓名或学号筛选同学…"
+                    className="h-8 pr-7 pl-8 text-[12.5px]"
+                    aria-label="筛选请假同学"
+                  />
+                  {personSearch ? (
+                    <button
+                      type="button"
+                      onClick={() => setPersonSearch('')}
+                      aria-label="清空搜索"
+                      className="absolute top-1/2 right-1.5 inline-flex size-5 -translate-y-1/2 items-center justify-center rounded text-fg-subtle hover:bg-surface-hover hover:text-fg"
                     >
-                      <input
-                        type="checkbox"
-                        className="size-4 accent-[var(--brand)]"
-                        checked={checked}
-                        disabled={!checked && pickedSnos.length >= PERSON_MAX}
-                        onChange={(event) => {
-                          /**
-                           * `event.currentTarget` 必须在**处理器里同步读出来**。
-                           *
-                           * 原来把 `event.currentTarget.checked` 写在 setState 的
-                           * 更新函数内部：函数式更新是在 render 阶段才执行的，
-                           * 那时事件早已结束、React 把 `currentTarget` 置为 null，
-                           * 于是抛 `Cannot read properties of null (reading 'checked')`
-                           * —— 整页崩成「页面加载失败」。
-                           */
-                          const next = event.currentTarget.checked;
-                          setPickedSnos((prev) =>
-                            next
-                              ? [...prev, person.sno]
-                              : prev.filter((sno) => sno !== person.sno),
-                          );
-                          setErrors((prev) => (prev.persons ? { ...prev, persons: undefined } : prev));
-                        }}
-                      />
-                      <span className="min-w-0 flex-1 truncate">{person.name}</span>
-                      <span className="shrink-0 tabular-nums text-[11px] text-fg-subtle">{person.sno}</span>
-                    </label>
-                  );
-                })
-              )}
+                      <X className="size-3.5" />
+                    </button>
+                  ) : null}
+                </div>
+                <span className="text-[11.5px] tabular-nums text-fg-muted">
+                  已选 {pickedSnos.length} / {PERSON_MAX}
+                </span>
+                {pickedSnos.length > 0 ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 px-2 text-[11.5px]"
+                    onClick={() => setPickedSnos([])}
+                  >
+                    清空已选
+                  </Button>
+                ) : null}
+              </div>
+
+              <div className="max-h-40 space-y-1 overflow-y-auto rounded-[10px] border border-border bg-surface-2/50 p-2">
+                {personsQuery.isLoading ? (
+                  <p className="px-2 py-2 text-[12px] text-fg-subtle">正在读取班级花名册…</p>
+                ) : allPersons.length === 0 ? (
+                  <p className="px-2 py-2 text-[12px] text-fg-subtle">没有可选的成员。</p>
+                ) : filteredPersons.length === 0 ? (
+                  <p className="px-2 py-2 text-[12px] text-fg-subtle">
+                    没有匹配「{personSearch.trim()}」的同学。
+                  </p>
+                ) : (
+                  filteredPersons.map((person) => {
+                    const checked = pickedSnos.includes(person.sno);
+                    return (
+                      <label
+                        key={person.sno}
+                        className={`flex cursor-pointer items-center gap-2.5 rounded-[8px] px-2 py-1.5 text-[13px] ${
+                          checked ? 'bg-brand/10 text-fg' : 'text-fg-muted hover:bg-surface'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          className="size-4 accent-[var(--brand)]"
+                          checked={checked}
+                          disabled={!checked && pickedSnos.length >= PERSON_MAX}
+                          onChange={(event) => {
+                            /**
+                             * `event.currentTarget` 必须在**处理器里同步读出来**。
+                             *
+                             * 原来把 `event.currentTarget.checked` 写在 setState 的
+                             * 更新函数内部：函数式更新是在 render 阶段才执行的，
+                             * 那时事件早已结束、React 把 `currentTarget` 置为 null，
+                             * 于是抛 `Cannot read properties of null (reading 'checked')`
+                             * —— 整页崩成「页面加载失败」。
+                             */
+                            const next = event.currentTarget.checked;
+                            setPickedSnos((prev) =>
+                              next
+                                ? [...prev, person.sno]
+                                : prev.filter((sno) => sno !== person.sno),
+                            );
+                            setErrors((prev) => (prev.persons ? { ...prev, persons: undefined } : prev));
+                          }}
+                        />
+                        <span className="min-w-0 flex-1 truncate">{person.name}</span>
+                        <span className="shrink-0 font-mono tabular-nums text-[11px] text-fg-subtle">
+                          {person.sno}
+                        </span>
+                      </label>
+                    );
+                  })
+                )}
+              </div>
             </div>
           </Field>
         ) : null}

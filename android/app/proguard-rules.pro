@@ -25,6 +25,10 @@
 -keep public class * extends androidx.glance.appwidget.GlanceAppWidget
 -keep public class * extends androidx.glance.appwidget.GlanceAppWidgetReceiver
 
+# 2.5 Room 数据库实现类由反射实例化（WorkManager 的 WorkDatabase_Impl）：
+#     R8 会把无参构造当无用代码删掉，导致启动时 WorkManagerInitializer 崩
+-keep class * extends androidx.room.RoomDatabase { <init>(); }
+
 # 3. 保留 BuildConfig 与资源 R 字段
 -keep class cn.lizishuo.classplus.BuildConfig { *; }
 

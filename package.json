@@ -1,7 +1,7 @@
 {
   "name": "classplus",
   "private": true,
-  "version": "1.3.9",
+  "version": "1.3.10",
   "packageManager": "pnpm@12.21.0",
   "engines": {
     "node": ">=20"

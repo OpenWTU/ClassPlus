@@ -7,7 +7,7 @@ import { Select } from '@/components/ui/select';
 import { useToast } from '@/components/ui/toast';
 import { errorMessage } from '@/lib/api';
 import { signupApi, type CreateGroupBody, type UpdateGroupBody } from './api';
-import { signupKeys } from './keys';
+import { invalidateSignupAll } from './keys';
 import { MODE_META, type SignupMode } from './meta';
 import type { GroupRow } from './types';
 
@@ -120,10 +120,7 @@ export function GroupFormDialog({ open, onOpenChange, activityId, group, onSaved
     },
     onSuccess: (saved) => {
       toast.success(editing ? '组别已更新' : '组别已创建', editing ? saved.name : `${saved.name} · 学生现在可以报名了`);
-      void queryClient.invalidateQueries({ queryKey: signupKeys.groups(activityId) });
-      void queryClient.invalidateQueries({ queryKey: signupKeys.roster(activityId) });
-      // 活动详情里的组别计数也会变，一并刷新
-      void queryClient.invalidateQueries({ queryKey: signupKeys.activityPrefix });
+      invalidateSignupAll(queryClient, activityId, saved.id);
       onSaved?.(saved);
       onOpenChange(false);
     },

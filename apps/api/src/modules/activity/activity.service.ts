@@ -213,10 +213,12 @@ export class ActivityService {
    */
   /** 签到活动建出来该是 open 还是 draft：看签到窗口是否已经开 */
   private initialStatus(
-    dto: { checkinEnabled?: boolean; startAt: Date },
+    dto: { checkinEnabled?: boolean; publishNow?: boolean; startAt: Date },
     policy: ReturnType<typeof normalizeCheckinPolicy>,
   ): 'open' | 'draft' {
-    if (dto.checkinEnabled === false) return 'draft';
+    if (dto.checkinEnabled === false) {
+      return dto.publishNow ? 'open' : 'draft';
+    }
     const windowMin = policy.windowMin ?? 15;
     const opensAt = dto.startAt.getTime() - windowMin * 60_000;
     return opensAt <= Date.now() ? 'open' : 'draft';
@@ -493,7 +495,29 @@ export class ActivityService {
       }
       if (leaveSeen.has(key)) leaveBy.set(key, leaveSeen.get(key)!.size);
     }
-    const members = await this.roster.memberCounts(rows.map((r) => r.classCode));
+    const [members, signupGroups] = await Promise.all([
+      this.roster.memberCounts(rows.map((r) => r.classCode)),
+      ids.length
+        ? this.prisma.signupGroup.findMany({
+            where: { activityId: { in: ids } },
+            select: {
+              activityId: true,
+              _count: {
+                select: {
+                  registrations: { where: { status: { in: ['pending', 'confirmed', 'waitlist'] } } },
+                },
+              },
+            },
+          })
+        : Promise.resolve([]),
+    ]);
+    const groupCountBy = new Map<string, number>();
+    const signupCountBy = new Map<string, number>();
+    for (const g of signupGroups) {
+      const key = String(g.activityId);
+      groupCountBy.set(key, (groupCountBy.get(key) ?? 0) + 1);
+      signupCountBy.set(key, (signupCountBy.get(key) ?? 0) + g._count.registrations);
+    }
 
     return {
       items: rows.map((row) =>
@@ -501,6 +525,8 @@ export class ActivityService {
           checkinCount: countBy.get(String(row.id)) ?? 0,
           leaveCount: leaveBy.get(String(row.id)) ?? 0,
           totalMembers: members.get(row.classCode) ?? 0,
+          groupCount: groupCountBy.get(String(row.id)) ?? 0,
+          signupCount: signupCountBy.get(String(row.id)) ?? 0,
           privileged: this.canOfficer(row.classCode, ctx),
         }),
       ),
@@ -540,6 +566,8 @@ export class ActivityService {
       ...serializeActivity(activity, {
         checkinCount: stats.present + stats.late,
         totalMembers: stats.total,
+        groupCount: groups.length,
+        signupCount: groups.reduce((n, g) => n + g.confirmed + g.waitlist + g.pending, 0),
         privileged: this.canOfficer(activity.classCode, ctx),
       }),
       stats,
@@ -611,35 +639,67 @@ export class ActivityService {
     const scorePolicy = normalizeScorePolicy({ category: dto.type, ...(dto.scorePolicy ?? {}) });
     const requestedCode = dto.code?.trim() || '';
 
+    const initialGroups = dto.groups ?? [];
+    if (initialGroups.length > 0) {
+      const seen = new Set<string>();
+      for (const g of initialGroups) {
+        if (seen.has(g.name)) {
+          throw new BadRequestException({
+            code: 'duplicate_group_name',
+            message: `初始组别名称重复：「${g.name}」`,
+          });
+        }
+        seen.add(g.name);
+      }
+    }
+
     // code 唯一：显式传入被占用时退化为自动编码重试
     for (let attempt = 0; attempt < 4; attempt += 1) {
       const code = attempt === 0 && requestedCode ? requestedCode : generateActivityCode(dto.classCode);
       try {
-        const created = await this.prisma.activity.create({
-          data: {
-            code,
-            classCode: dto.classCode,
-            type: dto.type,
-            title: dto.title,
-            description: dto.description ?? null,
-            startAt: dto.startAt,
-            endAt: dto.endAt,
-            /**
-             * 签到活动：签到窗口已经（或马上）开着的直接 open，班委不用再点一次发布；
-             * **还没到开窗时间的先留 draft**，到点由 sweepPending() 自动打开 ——
-             * 提前几天把整周的签到都建好时，不希望它们立刻出现在学生的「可签到」里。
-             * 报名活动始终先留草稿，等班委建好组别再发布。
-             */
-            status: this.initialStatus(dto, policy),
-            // 不传按 true（沿用 schema 默认），传 false 就是纯报名活动
-            checkinEnabled: dto.checkinEnabled ?? true,
-            policy: asJson(policy),
-            scorePolicy: asJson(scorePolicy),
-            createdBy: ctx.user.sno,
-          },
+        const created = await this.prisma.$transaction(async (tx) => {
+          const act = await tx.activity.create({
+            data: {
+              code,
+              classCode: dto.classCode,
+              type: dto.type,
+              title: dto.title,
+              description: dto.description ?? null,
+              startAt: dto.startAt,
+              endAt: dto.endAt,
+              status: this.initialStatus(dto, policy),
+              checkinEnabled: dto.checkinEnabled ?? true,
+              signupMaxGroups: dto.signupMaxGroups ?? 2,
+              policy: asJson(policy),
+              scorePolicy: asJson(scorePolicy),
+              createdBy: ctx.user.sno,
+            },
+          });
+          if (initialGroups.length > 0) {
+            await tx.signupGroup.createMany({
+              data: initialGroups.map((g, idx) => ({
+                activityId: act.id,
+                name: g.name,
+                description: g.description ?? null,
+                capacity: g.capacity,
+                mode: g.mode,
+                perUserLimit: g.perUserLimit,
+                allowWaitlist: g.allowWaitlist,
+                mutexKey: g.mutexKey,
+                sortOrder: g.sortOrder || idx + 1,
+              })),
+            });
+          }
+          return act;
         });
         const totalMembers = (await this.roster.memberCounts([dto.classCode])).get(dto.classCode) ?? 0;
-        return serializeActivity(created, { checkinCount: 0, totalMembers, privileged: true });
+        return serializeActivity(created, {
+          checkinCount: 0,
+          totalMembers,
+          groupCount: initialGroups.length,
+          signupCount: 0,
+          privileged: true,
+        });
       } catch (error) {
         // code 撞车：换自动编码再试；其它错误原样抛出
         if (isUniqueViolation(error)) continue;
@@ -655,9 +715,9 @@ export class ActivityService {
    * 复制活动（`POST /activities/:id/duplicate`）：
    *
    * - **搬运**：title（+「（副本）」）/ type / description / checkinPolicy / scorePolicy / classCode，
-   *   以及 `checkinEnabled`（否则复制报名型活动会变成签到活动，与源活动不一致）；
-   * - **不搬**：签到/签退记录、报名组别与报名记录、积分（都不属于 `Activity` 本体，
-   *   这里只 create 一行活动，天然不会带过去）；
+   *   以及 `checkinEnabled`、`signupMaxGroups`；`copyGroups` 默认 true，报名组别定义随行复制
+   *   （报名记录不复制）；
+   * - **不搬**：签到/签退记录、报名记录、积分（都不属于 `Activity` 本体）；
    * - `startAt` / `endAt` 整体后移 7 天，`status` 落 `draft`（草稿不发码、不收签到，避免误开）；
    * - `code` 重新生成（列上有 `@unique`，复用旧 code 会撞唯一约束），撞车时换码重试；
    * - 口令（`policy.passcode`）不带过来：那是现场公布的临时凭证，
@@ -666,7 +726,8 @@ export class ActivityService {
   async duplicate(
     rawId: string,
     ctx: AuthContext,
-  ): Promise<{ id: string; title: string; status: string }> {
+    options?: { copyGroups?: boolean },
+  ): Promise<{ id: string; title: string; status: string; copiedGroups: number }> {
     const source = await this.findActivityOrThrow(rawId);
     this.assertOfficer(source.classCode, ctx);
 
@@ -676,27 +737,59 @@ export class ActivityService {
 
     const policy = normalizeCheckinPolicy(source.policy);
     const scorePolicy = normalizeScorePolicy(source.scorePolicy);
+    const shouldCopyGroups = options?.copyGroups ?? true;
+    const sourceGroups = shouldCopyGroups
+      ? await this.prisma.signupGroup.findMany({
+          where: { activityId: source.id },
+          orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+        })
+      : [];
 
     for (let attempt = 0; attempt < 4; attempt += 1) {
       try {
-        const created = await this.prisma.activity.create({
-          data: {
-            code: generateActivityCode(source.classCode),
-            classCode: source.classCode,
-            type: source.type,
-            title,
-            description: source.description ?? null,
-            startAt,
-            endAt,
-            status: 'draft',
-            // `passcode: undefined` 在 JSON.stringify 里被丢掉 → 副本不继承旧口令
-            policy: asJson({ ...policy, passcode: undefined }),
-            scorePolicy: asJson(scorePolicy),
-            checkinEnabled: source.checkinEnabled,
-            createdBy: ctx.user.sno,
-          },
+        const created = await this.prisma.$transaction(async (tx) => {
+          const act = await tx.activity.create({
+            data: {
+              code: generateActivityCode(source.classCode),
+              classCode: source.classCode,
+              type: source.type,
+              title,
+              description: source.description ?? null,
+              startAt,
+              endAt,
+              status: 'draft',
+              // `passcode: undefined` 在 JSON.stringify 里被丢掉 → 副本不继承旧口令
+              policy: asJson({ ...policy, passcode: undefined }),
+              scorePolicy: asJson(scorePolicy),
+              checkinEnabled: source.checkinEnabled,
+              signupMaxGroups: source.signupMaxGroups,
+              createdBy: ctx.user.sno,
+            },
+          });
+          if (sourceGroups.length > 0) {
+            await tx.signupGroup.createMany({
+              data: sourceGroups.map((g) => ({
+                activityId: act.id,
+                name: g.name,
+                description: g.description,
+                capacity: g.capacity,
+                mode: g.mode,
+                perUserLimit: g.perUserLimit,
+                allowWaitlist: g.allowWaitlist,
+                mutexKey: g.mutexKey,
+                extraFields: g.extraFields === null ? Prisma.JsonNull : (g.extraFields as Prisma.InputJsonValue),
+                sortOrder: g.sortOrder,
+              })),
+            });
+          }
+          return act;
         });
-        return { id: String(created.id), title: created.title, status: created.status };
+        return {
+          id: String(created.id),
+          title: created.title,
+          status: created.status,
+          copiedGroups: sourceGroups.length,
+        };
       } catch (error) {
         // 新 code 撞车：换一个再试；其它错误原样抛出
         if (isUniqueViolation(error)) continue;
@@ -747,6 +840,9 @@ export class ActivityService {
     }
     if (dto.scorePolicy !== undefined) {
       data.scorePolicy = asJson(mergeScorePolicy(activity.scorePolicy, dto.scorePolicy));
+    }
+    if (dto.signupMaxGroups !== undefined) {
+      data.signupMaxGroups = dto.signupMaxGroups;
     }
 
     const updated = await this.prisma.activity.update({ where: { id: activity.id }, data });

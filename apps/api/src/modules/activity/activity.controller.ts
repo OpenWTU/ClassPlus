@@ -9,9 +9,12 @@ import {
   Post,
   Query,
 } from '@nestjs/common';
-import { updateActivityStatusSchema } from '@classplus/shared';
-import type { AuthContext, CreateActivityInput } from '@classplus/shared';
-import { createActivitySchema } from '@classplus/shared';
+import {
+  createActivitySchema,
+  duplicateActivitySchema,
+  updateActivityStatusSchema,
+} from '@classplus/shared';
+import type { AuthContext, CreateActivityInput, DuplicateActivityInput } from '@classplus/shared';
 import { Ctx, RequireRole } from '../../common/auth.decorators';
 import { ZodPipe } from '../../common/zod.pipe';
 import { listActivitiesQuerySchema, updateActivitySchema } from './activity.dto';
@@ -83,8 +86,12 @@ export class ActivityController {
    */
   @Post(':id/duplicate')
   @RequireRole('class_officer')
-  duplicate(@Param('id') id: string, @Ctx() ctx: AuthContext) {
-    return this.activities.duplicate(id, ctx);
+  duplicate(
+    @Param('id') id: string,
+    @Body(new ZodPipe(duplicateActivitySchema)) body: DuplicateActivityInput,
+    @Ctx() ctx: AuthContext,
+  ) {
+    return this.activities.duplicate(id, ctx, body);
   }
 
   /** GET /activities/:id/qrcode → {token, expiresAt, svg} */

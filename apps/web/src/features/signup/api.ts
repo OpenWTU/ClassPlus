@@ -1,10 +1,10 @@
 /**
- * 报名域接口封装（路径相对 `/api`）。
- * 形状见 `./types.ts`，逐字段对齐 `signup.service.ts` 的真实返回。
+ * 报名与活动生命周期接口封装（路径相对 `/api`）。
+ * 所有活动增删改查、状态流转、复制、组别管理、报名/取消/审核统一收口于此。
  */
 
 import { api } from '@/lib/api';
-import type { ActivityListResponse } from '@/features/checkin/types';
+import type { ActivityListResponse, ActivityRow, ActivityStatus } from '@/features/checkin/types';
 import type {
   CancelResult,
   GroupRow,
@@ -28,8 +28,29 @@ export interface CreateGroupBody {
   sortOrder?: number;
 }
 
-/** 改组入参（后端 `updateGroupSchema`，全部可选，只传要动的字段） */
+/** 改组入参（后端 `updateGroupSchema`） */
 export type UpdateGroupBody = Partial<CreateGroupBody>;
+
+/** 一步创建报名活动入参（含可选初始组别 + 立即发布开关） */
+export interface CreateSignupActivityBody {
+  classCode: string;
+  title: string;
+  description?: string;
+  startAt: string;
+  endAt: string;
+  signupMaxGroups?: number;
+  publishNow?: boolean;
+  groups?: CreateGroupBody[];
+}
+
+/** 编辑报名活动入参 */
+export interface UpdateSignupActivityBody {
+  title?: string;
+  description?: string;
+  startAt?: string;
+  endAt?: string;
+  signupMaxGroups?: number;
+}
 
 export interface RegisterBody {
   /** 班委代报：填别人学号（需 class_officer） */
@@ -38,89 +59,107 @@ export interface RegisterBody {
   remark?: string;
 }
 
+const pathId = (value: string) => encodeURIComponent(value);
+
 export const signupApi = {
-  /**
-   * GET /activities?status=open&signupable=true
-   * 报名下拉只列「可报名」的活动：纯报名型或已建组别的，
-   * 避免把纯签到课程（形势与政策、晚自习等）混进来。
-   */
+  // ---------------------------------------------------------------- 活动 CRUD
+
+  /** GET /activities?status=open&signupable=true —— 学生视角开放活动 */
   listOpenActivities(classCode?: string) {
     return api.get<ActivityListResponse>('/activities', {
       query: { classCode, status: 'open', signupable: 'true', size: 100 },
     });
   },
 
-  /**
-   * GET /activities?signupable=true —— **管理视角**的活动列表。
-   *
-   * 和 `listOpenActivities` 的唯一差别是**不带 `status=open`**。
-   *
-   * 这个差别是必须的：报名活动建出来是 `draft`，草稿状态本来就不该出现在
-   * 学生看板上；但管理页要是也按 `open` 过滤，班委刚建好的活动就人间蒸发，
-   * 连「发布」按钮都摸不到 —— 草稿成了死胡同。
-   */
+  /** GET /activities?signupable=true —— 管理视角全部报名活动（不含已归档/删除） */
   listManageableActivities(classCode?: string) {
     return api.get<ActivityListResponse>('/activities', {
       query: { classCode, signupable: 'true', size: 100 },
     });
   },
 
-  /** GET /activities/:id/roster —— 录取/候补名单（登入且属本班即可看） */
-  roster(activityId: string) {
-    return api.get<RosterResponse>(`/activities/${activityId}/roster`);
+  /** POST /activities —— 一步创建纯报名活动（支持同时建组与立即发布） */
+  createActivity(body: CreateSignupActivityBody) {
+    return api.post<ActivityRow>('/activities', {
+      ...body,
+      type: 'event',
+      checkinEnabled: false,
+    });
   },
+
+  /** PATCH /activities/:id —— 修改活动信息与限报组数 */
+  updateActivity(activityId: string, body: UpdateSignupActivityBody) {
+    return api.patch<ActivityRow>(`/activities/${pathId(activityId)}`, body);
+  },
+
+  /** PATCH /activities/:id/status —— 发布 / 暂停 / 结束 / 重开 */
+  setActivityStatus(activityId: string, status: ActivityStatus) {
+    return api.patch<ActivityRow>(`/activities/${pathId(activityId)}/status`, { status });
+  },
+
+  /** POST /activities/:id/duplicate —— 复制活动（默认同时复制组别配置） */
+  duplicateActivity(activityId: string, copyGroups = true) {
+    return api.post<{ id: string; title: string; status: string; copiedGroups?: number }>(
+      `/activities/${pathId(activityId)}/duplicate`,
+      { copyGroups },
+    );
+  },
+
+  /** DELETE /activities/:id —— 删除活动（后端归档软删，列表立即移除） */
+  deleteActivity(activityId: string) {
+    return api.del<{ ok: true; id: string; status: string }>(`/activities/${pathId(activityId)}`);
+  },
+
+  // ---------------------------------------------------------------- 组别与名单
 
   /** GET /activities/:id/groups */
   groups(activityId: string) {
-    return api.get<GroupsResponse>(`/activities/${activityId}/groups`);
+    return api.get<GroupsResponse>(`/activities/${pathId(activityId)}/groups`);
   },
 
-  /**
-   * POST /activities/:id/groups —— 班委建组（class_officer）
-   *
-   * 建组是报名的**前置条件**：没有组别，学生无从报名。
-   * 之前前端漏接了这条链路，空态写着"组别由班委创建"却没有创建入口。
-   */
+  /** GET /activities/:id/roster —— 录取/候补名单（本班成员可见） */
+  roster(activityId: string) {
+    return api.get<RosterResponse>(`/activities/${pathId(activityId)}/roster`);
+  },
+
+  /** POST /activities/:id/groups —— 班委建组 */
   createGroup(activityId: string, body: CreateGroupBody) {
-    return api.post<GroupRow>(`/activities/${activityId}/groups`, body);
+    return api.post<GroupRow>(`/activities/${pathId(activityId)}/groups`, body);
   },
 
-  /**
-   * PATCH /groups/:gid —— 班委改组（class_officer）
-   *
-   * 只传要改的字段；`capacity` 调小到低于已确认人数时后端会拒绝
-   * （不能把人挤掉，得先自己取消报名）。
-   */
+  /** PATCH /groups/:gid —— 班委改组 */
   updateGroup(groupId: string, body: UpdateGroupBody) {
-    return api.patch<GroupRow>(`/groups/${groupId}`, body);
+    return api.patch<GroupRow>(`/groups/${pathId(groupId)}`, body);
   },
 
-  /** DELETE /groups/:gid —— 班委删组（class_officer）；组里还有人时后端拒绝 */
+  /** DELETE /groups/:gid —— 班委删组（无有效报名时可删） */
   deleteGroup(groupId: string) {
-    return api.del<{ ok: true }>(`/groups/${groupId}`);
+    return api.del<{ ok: true }>(`/groups/${pathId(groupId)}`);
   },
 
-  /** POST /groups/:gid/register —— 名额算法全在后端（行锁 + 事务） */
+  // ---------------------------------------------------------------- 报名 / 取消 / 审核
+
+  /** POST /groups/:gid/register —— 本人报名或班委代报 */
   register(groupId: string, body: RegisterBody = {}) {
-    return api.post<RegisterResult>(`/groups/${groupId}/register`, body);
+    return api.post<RegisterResult>(`/groups/${pathId(groupId)}/register`, body);
   },
 
-  /** DELETE /registrations/:id —— 取消；取消 confirmed 会触发一次候补转正 */
+  /** DELETE /registrations/:id —— 取消本人报名或班委移出成员（自动候补转正） */
   cancel(registrationId: string) {
-    return api.del<CancelResult>(`/registrations/${registrationId}`);
+    return api.del<CancelResult>(`/registrations/${pathId(registrationId)}`);
   },
 
-  /** GET /groups/:gid/registrations —— 班委查看明细（含候补队列） */
+  /** GET /groups/:gid/registrations —— 班委查看报名明细 */
   registrations(groupId: string) {
-    return api.get<RegistrationsResponse>(`/groups/${groupId}/registrations`);
+    return api.get<RegistrationsResponse>(`/groups/${pathId(groupId)}/registrations`);
   },
 
-  /** POST /registrations/:id/review */
+  /** POST /registrations/:id/review —— 班委审核通过/拒绝 */
   review(registrationId: string, action: 'approve' | 'reject') {
-    return api.post<RegisterResult>(`/registrations/${registrationId}/review`, { action });
+    return api.post<RegisterResult>(`/registrations/${pathId(registrationId)}/review`, { action });
   },
 
-  /** GET /signup/mine */
+  /** GET /signup/mine —— 我的报名记录 */
   mine(classCode?: string) {
     return api.get<MySignupsResponse>('/signup/mine', {
       query: { classCode, limit: 100 },

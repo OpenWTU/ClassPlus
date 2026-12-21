@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Download, RefreshCw, Search, UserPlus, X } from 'lucide-react';
+import { Check, Download, RefreshCw, Search, UserMinus, UserPlus, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { DataTable, type Column } from '@/components/DataTable';
 import { Badge } from '@/components/ui/badge';
@@ -14,7 +14,7 @@ import { cn } from '@/lib/cn';
 import { SNO_RE } from '@/lib/schemas';
 import { useIsMobile } from '@/features/checkin/useIsMobile';
 import { signupApi } from './api';
-import { signupKeys } from './keys';
+import { invalidateSignupAll, signupKeys } from './keys';
 import { REG_STATUS_META, REVIEWABLE_APPROVE, REVIEWABLE_REJECT, formatDateTime } from './meta';
 import type { GroupRow, RegistrationRow } from './types';
 
@@ -41,10 +41,9 @@ function csvCell(raw: string): string {
 
 /**
  * 班委视角的报名明细：
- *  - 明细按后端顺序（status ASC, waitSeq ASC, createdAt ASC）→ 候补队列天然有序；
- *  - 「通过」只对 pending 开放，「拒绝」对 pending/confirmed/waitlist 开放（与后端一致）；
- *  - 代报走同一个 `register` 接口带 `sno`，后端会校验班委权限并绕过活动时间窗；
- *  - 支持按状态筛选、姓名/学号/备注搜索以及一键导出当前名单 CSV。
+ *  - 支持按状态筛选、搜索、导出 CSV；
+ *  - 支持班委代报（输入学号）；
+ *  - 支持待审通过/拒绝，以及对已确认记录执行「移出」（自动触发候补队首转正）。
  */
 export function RegistrationsDialog({ open, onOpenChange, group, activityId }: RegistrationsDialogProps) {
   const toast = useToast();
@@ -54,7 +53,6 @@ export function RegistrationsDialog({ open, onOpenChange, group, activityId }: R
   const [proxyError, setProxyError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [keyword, setKeyword] = useState('');
-  /** 连点保护：请求在途时拒绝第二次提交（状态更新前的同一帧也拦住） */
   const reviewInFlight = useRef(false);
   const proxyInFlight = useRef(false);
 
@@ -75,13 +73,6 @@ export function RegistrationsDialog({ open, onOpenChange, group, activityId }: R
     }
   }, [open]);
 
-  const refreshAll = (targetGroupId: string, targetActivityId: string) => {
-    void queryClient.invalidateQueries({ queryKey: signupKeys.registrations(targetGroupId) });
-    void queryClient.invalidateQueries({ queryKey: ['activity', targetActivityId] });
-    void queryClient.invalidateQueries({ queryKey: signupKeys.roster(targetActivityId) });
-    void queryClient.invalidateQueries({ queryKey: signupKeys.minePrefix });
-  };
-
   const review = useMutation({
     mutationFn: (vars: {
       id: string;
@@ -90,7 +81,7 @@ export function RegistrationsDialog({ open, onOpenChange, group, activityId }: R
       activityId: string;
     }) => signupApi.review(vars.id, vars.action),
     onSuccess: (data, vars) => {
-      refreshAll(vars.groupId, vars.activityId);
+      invalidateSignupAll(queryClient, vars.activityId, vars.groupId);
       toast.success(
         vars.action === 'approve' ? '已通过' : '已拒绝',
         `${data.personName} · ${REG_STATUS_META[data.status]?.label ?? data.status}`,
@@ -99,11 +90,22 @@ export function RegistrationsDialog({ open, onOpenChange, group, activityId }: R
     onError: (error) => toast.error(errorMessage(error)),
   });
 
+  const cancelReg = useMutation({
+    mutationFn: (vars: { id: string; personName: string; groupId: string; activityId: string }) =>
+      signupApi.cancel(vars.id),
+    onSuccess: (data, vars) => {
+      invalidateSignupAll(queryClient, vars.activityId, vars.groupId);
+      const promo = data.promoted ? `，候补「${data.promoted.personName}」已自动转正` : '';
+      toast.success('已移出名单', `${vars.personName} 已取消报名${promo}`);
+    },
+    onError: (error) => toast.error(errorMessage(error, '移出失败')),
+  });
+
   const proxyRegister = useMutation({
     mutationFn: (vars: { sno: string; groupId: string; activityId: string }) =>
       signupApi.register(vars.groupId, { sno: vars.sno }),
     onSuccess: (data, vars) => {
-      refreshAll(vars.groupId, vars.activityId);
+      invalidateSignupAll(queryClient, vars.activityId, vars.groupId);
       toast.success('已代报', `${data.personName} · ${REG_STATUS_META[data.status]?.label ?? data.status}`);
       setProxySno('');
     },
@@ -205,6 +207,73 @@ export function RegistrationsDialog({ open, onOpenChange, group, activityId }: R
     toast.success('已导出 CSV', `共 ${rows.length} 条记录`);
   };
 
+  const renderRowActions = (row: RegistrationRow) => {
+    const canApprove = REVIEWABLE_APPROVE.includes(row.status);
+    const canReject = REVIEWABLE_REJECT.includes(row.status);
+    const canRemoveConfirmed = row.status === 'confirmed';
+    if (!canApprove && !canReject && !canRemoveConfirmed) {
+      return <span className="text-[11px] text-fg-subtle">—</span>;
+    }
+    return (
+      <span className="inline-flex items-center gap-1">
+        {canApprove ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-9 sm:h-8"
+            leftIcon={<Check className="size-3.5" />}
+            loading={
+              review.isPending &&
+              review.variables?.id === row.id &&
+              review.variables?.action === 'approve'
+            }
+            disabled={review.isPending || cancelReg.isPending}
+            onClick={() => submitReview(row.id, 'approve')}
+          >
+            通过
+          </Button>
+        ) : null}
+        {canReject ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-9 text-danger sm:h-8"
+            leftIcon={<X className="size-3.5" />}
+            loading={
+              review.isPending &&
+              review.variables?.id === row.id &&
+              review.variables?.action === 'reject'
+            }
+            disabled={review.isPending || cancelReg.isPending}
+            onClick={() => submitReview(row.id, 'reject')}
+          >
+            拒绝
+          </Button>
+        ) : null}
+        {canRemoveConfirmed ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-9 text-danger sm:h-8"
+            leftIcon={<UserMinus className="size-3.5" />}
+            loading={cancelReg.isPending && cancelReg.variables?.id === row.id}
+            disabled={review.isPending || cancelReg.isPending}
+            onClick={() =>
+              cancelReg.mutate({
+                id: row.id,
+                personName: row.personName,
+                groupId,
+                activityId,
+              })
+            }
+          >
+            移出
+          </Button>
+        ) : null}
+      </span>
+    );
+  };
+
   const columns: Column<RegistrationRow>[] = [
     {
       key: 'person',
@@ -249,50 +318,8 @@ export function RegistrationsDialog({ open, onOpenChange, group, activityId }: R
       key: 'actions',
       header: '操作',
       align: 'right',
-      width: '140px',
-      cell: (row) => {
-        const canApprove = REVIEWABLE_APPROVE.includes(row.status);
-        const canReject = REVIEWABLE_REJECT.includes(row.status);
-        if (!canApprove && !canReject) return <span className="text-[11px] text-fg-subtle">—</span>;
-        return (
-          <span className="inline-flex items-center gap-1">
-            {canApprove ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-11 sm:h-8"
-                leftIcon={<Check className="size-3.5" />}
-                loading={
-                  review.isPending &&
-                  review.variables?.id === row.id &&
-                  review.variables?.action === 'approve'
-                }
-                disabled={review.isPending}
-                onClick={() => submitReview(row.id, 'approve')}
-              >
-                通过
-              </Button>
-            ) : null}
-            {canReject ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-11 sm:h-8 text-danger"
-                leftIcon={<X className="size-3.5" />}
-                loading={
-                  review.isPending &&
-                  review.variables?.id === row.id &&
-                  review.variables?.action === 'reject'
-                }
-                disabled={review.isPending}
-                onClick={() => submitReview(row.id, 'reject')}
-              >
-                拒绝
-              </Button>
-            ) : null}
-          </span>
-        );
-      },
+      width: '150px',
+      cell: (row) => renderRowActions(row),
     },
   ];
 
@@ -306,7 +333,7 @@ export function RegistrationsDialog({ open, onOpenChange, group, activityId }: R
       description={
         summary
           ? `已确认 ${summary.confirmed} / ${summary.capacity} · 候补 ${summary.waitlist} 人${summary.over > 0 ? ` · 超额 ${summary.over}` : ''}`
-          : '候补队列按位次排列'
+          : '候补队列按位次排列，移出已确认成员将自动转正候补队首'
       }
       size="xl"
       footer={
@@ -335,7 +362,7 @@ export function RegistrationsDialog({ open, onOpenChange, group, activityId }: R
         <div className="rounded-card border border-border bg-surface-2 p-3">
           <Field
             label="代报（班委）"
-            hint="填学号直接占用名额；不受活动时间窗限制，M5 组别只走这条通道"
+            hint="输入学号直接占用名额；不受活动时间窗和组数上限限制，M5 组别只走这条通道"
             error={proxyError ?? undefined}
           >
             <div className="flex gap-2">
@@ -348,14 +375,14 @@ export function RegistrationsDialog({ open, onOpenChange, group, activityId }: R
                 placeholder="学号，例如 2026000101"
                 inputMode="numeric"
                 autoComplete="off"
-                className="h-11 font-mono sm:h-9"
+                className="h-10 font-mono sm:h-9"
                 invalid={Boolean(proxyError)}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter') handleProxy();
                 }}
               />
               <Button
-                className="h-11 shrink-0 sm:h-9"
+                className="h-10 shrink-0 sm:h-9"
                 leftIcon={<UserPlus className="size-4" />}
                 loading={proxyRegister.isPending}
                 onClick={handleProxy}
@@ -467,45 +494,12 @@ export function RegistrationsDialog({ open, onOpenChange, group, activityId }: R
                       <p className="mt-0.5 text-[11px] text-fg-subtle">备注：{row.remark}</p>
                     ) : null}
                   </div>
-                  <div className="flex shrink-0 flex-col items-end gap-1">
+                  <div className="flex shrink-0 flex-col items-end gap-1.5">
                     <Badge tone={REG_STATUS_META[row.status]?.tone ?? 'neutral'} dot>
                       {REG_STATUS_META[row.status]?.label ?? row.status}
                       {row.status === 'waitlist' && row.waitSeq ? ` #${row.waitSeq}` : ''}
                     </Badge>
-                    <div className={cn('flex items-center gap-1')}>
-                      {REVIEWABLE_APPROVE.includes(row.status) ? (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-11"
-                          loading={
-                            review.isPending &&
-                            review.variables?.id === row.id &&
-                            review.variables?.action === 'approve'
-                          }
-                          disabled={review.isPending}
-                          onClick={() => submitReview(row.id, 'approve')}
-                        >
-                          通过
-                        </Button>
-                      ) : null}
-                      {REVIEWABLE_REJECT.includes(row.status) ? (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-11 text-danger"
-                          loading={
-                            review.isPending &&
-                            review.variables?.id === row.id &&
-                            review.variables?.action === 'reject'
-                          }
-                          disabled={review.isPending}
-                          onClick={() => submitReview(row.id, 'reject')}
-                        >
-                          拒绝
-                        </Button>
-                      ) : null}
-                    </div>
+                    {renderRowActions(row)}
                   </div>
                 </div>
               </li>
@@ -519,7 +513,7 @@ export function RegistrationsDialog({ open, onOpenChange, group, activityId }: R
             empty={<EmptyState size="sm" title="还没有人报名" />}
             footer={
               <p className="text-[12px] text-fg-muted">
-                {hasActiveFilter ? `匹配 ${filteredItems.length} / 共 ${items.length} 条` : `共 ${items.length} 条`} · 候补队列按位次进出，取消已确认的报名会自动转正队首
+                {hasActiveFilter ? `匹配 ${filteredItems.length} / 共 ${items.length} 条` : `共 ${items.length} 条`} · 移出已确认成员会自动转正候补队首
               </p>
             }
           />

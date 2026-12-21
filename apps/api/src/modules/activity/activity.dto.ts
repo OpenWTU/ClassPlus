@@ -57,6 +57,8 @@ export const updateActivitySchema = z
      * 一个「不接受签到」的活动名下的孤儿记录。校验在 service 里。
      */
     checkinEnabled: z.boolean().optional(),
+    /** 报名活动：每人最多报几个组别（0 = 不限） */
+    signupMaxGroups: z.number().int().min(0).max(50).optional(),
   })
   .refine((v) => Object.keys(v).length > 0, { message: '没有需要更新的字段' });
 export type UpdateActivityInput = z.infer<typeof updateActivitySchema>;

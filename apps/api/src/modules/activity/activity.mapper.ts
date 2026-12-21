@@ -20,6 +20,10 @@ export interface ActivityCounts {
   /** 已批假人数：列表卡要能看出「已签到 17/31」里有多少是请假 */
   leaveCount?: number;
   totalMembers?: number;
+  /** 报名组别数（供活动选择器卡片直接展示，避免 N+1） */
+  groupCount?: number;
+  /** 有效报名人次（confirmed + waitlist + pending） */
+  signupCount?: number;
   privileged?: boolean;
 }
 
@@ -32,6 +36,8 @@ export interface SerializedActivity {
   description: string | null;
   status: string;
   checkinEnabled: boolean;
+  /** 报名活动：每人最多可报几个组别（0 = 不限） */
+  signupMaxGroups: number;
   startAt: Date;
   endAt: Date;
   policy: Partial<CheckinPolicy>;
@@ -43,6 +49,8 @@ export interface SerializedActivity {
   /** 已批假人数（与 checkinCount 同源，列表卡上并列显示） */
   leaveCount: number;
   totalMembers: number;
+  groupCount: number;
+  signupCount: number;
 }
 
 /** 活动 id 只接受纯数字，非法格式直接 400（不要落到 Prisma 的类型错误） */
@@ -107,6 +115,7 @@ export function serializeActivity(activity: Activity, counts: ActivityCounts = {
     description: activity.description ?? null,
     status: activity.status,
     checkinEnabled: activity.checkinEnabled,
+    signupMaxGroups: activity.signupMaxGroups,
     startAt: activity.startAt,
     endAt: activity.endAt,
     policy: visiblePolicy,
@@ -117,6 +126,8 @@ export function serializeActivity(activity: Activity, counts: ActivityCounts = {
     checkinCount: counts.checkinCount ?? 0,
     leaveCount: counts.leaveCount ?? 0,
     totalMembers: counts.totalMembers ?? 0,
+    groupCount: counts.groupCount ?? 0,
+    signupCount: counts.signupCount ?? 0,
   };
 }
 

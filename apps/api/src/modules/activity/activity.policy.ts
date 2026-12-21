@@ -37,7 +37,7 @@ export const ACTIVITY_STATUS_FLOW: Record<string, readonly string[]> = {
   draft: ['open', 'cancelled', 'archived'],
   open: ['paused', 'closed', 'cancelled', 'archived'],
   paused: ['open', 'closed', 'cancelled', 'archived'],
-  closed: ['cancelled', 'archived'],
+  closed: ['open', 'cancelled', 'archived'],
   cancelled: ['archived'],
   archived: [],
 };

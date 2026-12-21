@@ -371,15 +371,20 @@ export class SignupService {
     return mapGroup(g as GroupRow);
   }
 
-  /** DELETE /groups/:gid —— 有任何报名（含已取消）就不许删 */
+  /** DELETE /groups/:gid —— 仅当仍有活跃报名（已确认/候补/待审）时禁止删除；已取消/已拒绝的历史记录随组别级联清理 */
   async deleteGroup(groupId: bigint, ctx: AuthContext) {
     const group = await this.loadGroupWithActivity(groupId);
     requireRank(ctx, group.activity.classCode, 'class_officer');
     await this.prisma.$transaction(async (tx) => {
       await lockGroup(tx, groupId);
-      const used = await tx.registration.count({ where: { groupId } });
-      if (used > 0) {
-        throw new ConflictException({ code: 'group_in_use', message: `该组别已有 ${used} 条报名记录，不能删除` });
+      const activeUsed = await tx.registration.count({
+        where: { groupId, status: { in: ACTIVE } },
+      });
+      if (activeUsed > 0) {
+        throw new ConflictException({
+          code: 'group_in_use',
+          message: `该组别还有 ${activeUsed} 条有效报名（已确认/候补/待审），请先取消或拒绝后再删除`,
+        });
       }
       await tx.signupGroup.delete({ where: { id: groupId } });
     });
@@ -683,7 +688,12 @@ export class SignupService {
       where: {
         personSno: ctx.user.sno,
         ...(q.status ? { status: q.status } : {}),
-        ...(q.classCode ? { group: { activity: { classCode: q.classCode } } } : {}),
+        group: {
+          activity: {
+            status: { not: 'archived' },
+            ...(q.classCode ? { classCode: q.classCode } : {}),
+          },
+        },
       },
       include: {
         group: {

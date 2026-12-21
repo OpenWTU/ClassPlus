@@ -1,413 +1,798 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CalendarDays, ClipboardList, Plus } from 'lucide-react';
+import {
+  CalendarClock,
+  Copy,
+  Pause,
+  Pencil,
+  Play,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Sparkles,
+  Square,
+  Trash2,
+  Users,
+  X,
+} from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Dialog } from '@/components/ui/dialog';
 import { EmptyState } from '@/components/ui/empty-state';
-import { Field } from '@/components/ui/input';
-import { Select } from '@/components/ui/select';
+import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useToast } from '@/components/ui/toast';
 import { errorMessage } from '@/lib/api';
+import { cn } from '@/lib/cn';
+import type { ActivityRow, ActivityStatus } from '@/features/checkin/types';
+import { signupApi } from './api';
+import {
+  filterActivities,
+  isPollLikeGroups,
+  sortActivitiesForManage,
+  summarizeGroups,
+  type ManageStatusFilter,
+} from './board';
 import { GroupCard } from './GroupCard';
 import { GroupFormDialog } from './GroupFormDialog';
+import { invalidateSignupAll, signupKeys } from './keys';
+import { ACTIVITY_STATUS_META, formatDateTime, formatRange, maxGroupsText } from './meta';
+import { LivePollBreakdown, QuickPollPanel } from './QuickPollPanel';
 import { RegistrationsDialog } from './RegistrationsDialog';
-import { signupApi } from './api';
-import { signupKeys } from './keys';
-import { MODE_META, REG_STATUS_META, formatDateTime, formatRange } from './meta';
-import { ACTIVITY_STATUS_META } from '@/features/checkin/meta';
-import { checkinApi } from '@/features/checkin/api';
+import { RosterCard } from './RosterCard';
+import { SignupActivityDialog } from './SignupActivityDialog';
 import type { GroupRow } from './types';
 
 export interface SignupManageViewProps {
   classCode: string | null;
-  /**
-   * 刚新建的活动 id —— 建完直接落到它上面。
-   *
-   * 没有这个，「新建报名活动 → 建好 → 回管理页」看到的是列表第一位，
-   * 班委得自己在下拉里翻出新建的那个（而且它还是草稿，混在一堆里很难认）。
-   */
-  initialActivityId?: string | null;
+  selectedActivityId: string | null;
+  onSelectActivity: (id: string | null) => void;
+  /** 由外部（页头按钮）触发新建活动时传入回调 */
+  onOpenCreate: () => void;
 }
 
+const STATUS_TABS: Array<{ value: ManageStatusFilter; label: string }> = [
+  { value: 'all', label: '全部' },
+  { value: 'open', label: '报名中' },
+  { value: 'draft', label: '草稿' },
+  { value: 'paused', label: '已暂停' },
+  { value: 'closed', label: '已结束' },
+];
+
 /**
- * 班委「管理」段：报名活动的组别、名额、明细、编辑、删除，一条不少。
- *
- * 这些能力**不是删掉**，而是移出学生主路径：学生进来只看见「我现在能报什么」，
- * 班委点「管理」才看到全量管理界面（含活动下拉——这里选活动是必要的，
- * 因为管理动作本来就是按活动维度的）。
+ * 班委活动与组别管理工作台（完全重写）：
+ *  - 按状态筛选 + 搜索活动，左侧列表直观查看全部报名活动；
+ *  - 选中活动后可直接：编辑活动、发布/暂停/结束/重开、复制活动（含组别）、删除活动（二次确认）；
+ *  - 完整组别 CRUD（新建/编辑/删除）+ 报名明细审核/代报/移出/CSV 导出 + 快捷投票模板。
  */
-export function SignupManageView({ classCode, initialActivityId }: SignupManageViewProps) {
+export function SignupManageView({
+  classCode,
+  selectedActivityId,
+  onSelectActivity,
+  onOpenCreate,
+}: SignupManageViewProps) {
   const toast = useToast();
   const queryClient = useQueryClient();
 
-  const [activityId, setActivityId] = useState<string | null>(null);
-  const [detailGroup, setDetailGroup] = useState<GroupRow | null>(null);
-  /** 以组别 id 记录在途报名：并发时先返回的请求不会清掉后一条的 loading */
-  const [pendingGroupIds, setPendingGroupIds] = useState<Set<string>>(() => new Set());
-  const [formOpen, setFormOpen] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<ManageStatusFilter>('all');
+  const [keyword, setKeyword] = useState('');
+  const [showPollTemplates, setShowPollTemplates] = useState(false);
+
+  const [editingActivity, setEditingActivity] = useState<ActivityRow | null>(null);
+  const [deletingActivity, setDeletingActivity] = useState<ActivityRow | null>(null);
+
+  const [groupDialogOpen, setGroupDialogOpen] = useState(false);
   const [editingGroup, setEditingGroup] = useState<GroupRow | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<GroupRow | null>(null);
+  const [deletingGroup, setDeletingGroup] = useState<GroupRow | null>(null);
+  const [detailGroup, setDetailGroup] = useState<GroupRow | null>(null);
 
-  /**
-   * 发布 / 结束。
-   *
-   * 没有这一步，报名活动建出来就永远是草稿：学生看板按 `status=open` 过滤，
-   * 管理页以前也按 `open` 过滤 —— 两边都看不到，等于建了个幽灵。
-   */
-  const setStatus = useMutation({
-    mutationFn: (vars: { activityId: string; next: 'open' | 'closed'; classCode: string | null }) =>
-      checkinApi.setStatus(vars.activityId, vars.next),
-    onSuccess: (_data, vars) => {
-      toast.success(vars.next === 'open' ? '活动已发布' : '活动已结束', vars.next === 'open'
-        ? '学生现在可以在「报名」页看到组别'
-        : '已报名的记录都保留，只是不能再报');
-      void queryClient.invalidateQueries({ queryKey: signupKeys.manageActivities(vars.classCode) });
-      void queryClient.invalidateQueries({ queryKey: signupKeys.openActivities(vars.classCode) });
-      void queryClient.invalidateQueries({ queryKey: signupKeys.groups(vars.activityId) });
-    },
-    onError: (error) => toast.error('状态没改成功', errorMessage(error)),
-  });
-
-  /*
-    管理视角必须列**全量**（含草稿、已结束）。
-
-    原来这里和看板共用 `listOpenActivities`（带 `status=open`），于是
-    「新建报名活动」建出来的草稿在管理页直接消失 —— 班委既看不到它，
-    也没法发布它，草稿成了死胡同。这正是"管理页看不到我新建的活动"。
-  */
   const activitiesQuery = useQuery({
     queryKey: signupKeys.manageActivities(classCode),
     queryFn: () => signupApi.listManageableActivities(classCode ?? undefined),
     enabled: Boolean(classCode),
   });
 
-  /** `?? []` 每次渲染都会造新数组；包一层 useMemo，下游 useMemo 才会真正生效 */
-  const activities = useMemo(() => activitiesQuery.data?.items ?? [], [activitiesQuery.data]);
+  const allActivities = useMemo(
+    () => sortActivitiesForManage(activitiesQuery.data?.items ?? []),
+    [activitiesQuery.data?.items],
+  );
 
-  /*
-    新建后要选中的活动。
+  const statusCounts = useMemo(() => {
+    const counts: Record<ManageStatusFilter, number> = {
+      all: allActivities.length,
+      open: 0,
+      draft: 0,
+      paused: 0,
+      closed: 0,
+    };
+    for (const a of allActivities) {
+      if (a.status === 'open') counts.open += 1;
+      else if (a.status === 'draft') counts.draft += 1;
+      else if (a.status === 'paused') counts.paused += 1;
+      else if (a.status === 'closed' || a.status === 'cancelled') counts.closed += 1;
+    }
+    return counts;
+  }, [allActivities]);
 
-    这里不能简单地 `setActivityId(newId)` 了事：新建的活动要等
-    `manageActivities` 重新拉回来才出现在 `activities` 里，而「回落到第一个」
-    那段逻辑（见下）会在数据还没到的那一帧把选择重置成 `activities[0]` ——
-    于是刚建好的活动一次都选不中。
+  const filteredActivities = useMemo(
+    () => filterActivities(allActivities, statusFilter, keyword),
+    [allActivities, statusFilter, keyword],
+  );
 
-    所以用一个"想要的那个 id"（wantId）占位：数据没到就**先不回落**，
-    等它出现再选中；数据到了却发现没有它（比如别人刚删了），才放弃并回落。
-  */
-  const [wantId, setWantId] = useState<string | null>(initialActivityId ?? null);
+  const effectiveId = useMemo(() => {
+    if (selectedActivityId && filteredActivities.some((a) => a.id === selectedActivityId)) {
+      return selectedActivityId;
+    }
+    if (selectedActivityId && allActivities.some((a) => a.id === selectedActivityId)) {
+      // 如果外部刚新建了草稿而当前筛选在「报名中」，自动切回「全部」让用户立刻看到它
+      return selectedActivityId;
+    }
+    return filteredActivities[0]?.id ?? null;
+  }, [filteredActivities, allActivities, selectedActivityId]);
+
   useEffect(() => {
-    if (initialActivityId) setWantId(initialActivityId);
-  }, [initialActivityId]);
+    if (effectiveId && effectiveId !== selectedActivityId) {
+      onSelectActivity(effectiveId);
+    }
+  }, [effectiveId, selectedActivityId, onSelectActivity]);
 
-  // 选中：优先满足 wantId，其次保持当前，最后回落到第一个
-  useEffect(() => {
-    if (activities.length === 0) {
-      if (activityId !== null) setActivityId(null);
-      return;
-    }
-    if (wantId) {
-      if (activities.some((item) => item.id === wantId)) {
-        setActivityId(wantId);
-        setWantId(null);
-        return;
-      }
-      /*
-        用 `isFetching` 而不是 `isLoading`：invalidate 触发的是**后台刷新**，
-        这期间 `isLoading` 已经是 false（有旧数据），如果据此放弃等待，
-        就会在新数据到达前把刚建的活动让位给上一个 —— 实测选中过上一场。
-      */
-      if (!activitiesQuery.isFetching && !activitiesQuery.isLoading) setWantId(null);
-      else return;
-    }
-    if (!activityId || !activities.some((item) => item.id === activityId)) {
-      setActivityId(activities[0].id);
-    }
-  }, [activities, activityId, wantId, activitiesQuery.isFetching, activitiesQuery.isLoading]);
+  const selectedActivity: ActivityRow | null = useMemo(
+    () => allActivities.find((a) => a.id === effectiveId) ?? null,
+    [allActivities, effectiveId],
+  );
 
   const groupsQuery = useQuery({
-    queryKey: signupKeys.groups(activityId ?? ''),
-    queryFn: () => signupApi.groups(activityId as string),
-    enabled: Boolean(activityId),
+    queryKey: signupKeys.groups(effectiveId ?? ''),
+    queryFn: () => signupApi.groups(effectiveId!),
+    enabled: Boolean(effectiveId),
   });
 
-  const selectedActivity = activities.find((item) => item.id === activityId) ?? null;
-  const groups = groupsQuery.data?.items ?? [];
+  const groups = useMemo(() => groupsQuery.data?.items ?? [], [groupsQuery.data?.items]);
+  const stats = useMemo(() => summarizeGroups(groups), [groups]);
+  const showPoll = useMemo(() => isPollLikeGroups(groups), [groups]);
 
-  const register = useMutation({
-    mutationFn: (vars: { groupId: string; activityId: string }) => signupApi.register(vars.groupId),
-    onMutate: (vars) =>
-      setPendingGroupIds((prev) => {
-        const next = new Set(prev);
-        next.add(vars.groupId);
-        return next;
-      }),
-    onSuccess: (data, vars) => {
-      void queryClient.invalidateQueries({ queryKey: ['activity', vars.activityId] });
-      void queryClient.invalidateQueries({ queryKey: signupKeys.roster(vars.activityId) });
-      void queryClient.invalidateQueries({ queryKey: signupKeys.minePrefix });
-      const label = REG_STATUS_META[data.status]?.label ?? data.status;
-      if (data.idempotent) toast.info('该同学已报名过该组别', label);
-      else if (data.status === 'waitlist') toast.warning('已加入候补队列', `位次 #${data.waitSeq ?? '—'}`);
-      else if (data.status === 'pending') toast.success('已提交报名', '等待审核');
-      else toast.success('报名成功', label);
+  // ---------------------------------------------------------------- 活动操作 Mutations
+
+  const statusMutation = useMutation({
+    mutationFn: ({ id, status }: { id: string; status: ActivityStatus }) =>
+      signupApi.setActivityStatus(id, status),
+    onSuccess: (updated, vars) => {
+      invalidateSignupAll(queryClient, updated.id);
+      const label = ACTIVITY_STATUS_META[vars.status]?.label ?? vars.status;
+      toast.success(`活动状态已更新为「${label}」`, updated.title);
     },
-    onError: (error) => toast.error(errorMessage(error)),
-    onSettled: (_data, _error, vars) =>
-      setPendingGroupIds((prev) => {
-        if (!prev.has(vars.groupId)) return prev;
-        const next = new Set(prev);
-        next.delete(vars.groupId);
-        return next;
-      }),
+    onError: (err) => toast.error('状态变更失败', errorMessage(err)),
   });
 
-  const removeGroup = useMutation({
-    mutationFn: (vars: { groupId: string; activityId: string }) => signupApi.deleteGroup(vars.groupId),
-    onSuccess: (_data, vars) => {
-      toast.success('组别已删除');
-      void queryClient.invalidateQueries({ queryKey: signupKeys.groups(vars.activityId) });
-      void queryClient.invalidateQueries({ queryKey: signupKeys.roster(vars.activityId) });
-      void queryClient.invalidateQueries({ queryKey: signupKeys.activityPrefix });
-      setDeleteTarget(null);
+  const duplicateMutation = useMutation({
+    mutationFn: (id: string) => signupApi.duplicateActivity(id, true),
+    onSuccess: (created) => {
+      invalidateSignupAll(queryClient, created.id);
+      setStatusFilter('all');
+      onSelectActivity(created.id);
+      const grpHint = created.copiedGroups ? `（已同步复制 ${created.copiedGroups} 个组别）` : '';
+      toast.success('活动已复制为草稿', `${created.title}${grpHint}`);
     },
-    onError: (error) => toast.error('删除失败', errorMessage(error)),
+    onError: (err) => toast.error('复制活动失败', errorMessage(err)),
   });
 
-  const openCreate = () => {
-    setEditingGroup(null);
-    setFormOpen(true);
-  };
+  const deleteActivityMutation = useMutation({
+    mutationFn: (id: string) => signupApi.deleteActivity(id),
+    onSuccess: (_res, deletedId) => {
+      invalidateSignupAll(queryClient);
+      toast.success('活动已删除', deletingActivity?.title ?? '');
+      const remaining = allActivities.filter((a) => a.id !== deletedId);
+      onSelectActivity(remaining[0]?.id ?? null);
+      setDeletingActivity(null);
+    },
+    onError: (err) => toast.error('删除活动失败', errorMessage(err)),
+  });
 
-  const openEdit = (group: GroupRow) => {
-    setEditingGroup(group);
-    setFormOpen(true);
-  };
+  // ---------------------------------------------------------------- 组别操作 Mutations
+
+  const deleteGroupMutation = useMutation({
+    mutationFn: (group: GroupRow) => signupApi.deleteGroup(group.id),
+    onSuccess: (_res, group) => {
+      invalidateSignupAll(queryClient, group.activityId);
+      toast.success('组别已删除', group.name);
+      setDeletingGroup(null);
+    },
+    onError: (err) => toast.error('删除组别失败', errorMessage(err)),
+  });
 
   if (activitiesQuery.isLoading) {
-    return <Skeleton className="h-16 w-full rounded-card" />;
+    return (
+      <div className="grid gap-4 lg:grid-cols-12">
+        <div className="space-y-2 lg:col-span-4">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <Skeleton key={i} className="h-20 w-full rounded-card" />
+          ))}
+        </div>
+        <div className="space-y-3 lg:col-span-8">
+          <Skeleton className="h-36 w-full rounded-card" />
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Skeleton className="h-44 w-full rounded-card" />
+            <Skeleton className="h-44 w-full rounded-card" />
+          </div>
+        </div>
+      </div>
+    );
   }
 
   if (activitiesQuery.isError) {
     return (
-      <Card className="flex flex-col items-center gap-2 py-10 text-center">
-        <p className="text-[13px] font-medium text-fg">活动加载失败</p>
-        <p className="max-w-sm text-[12px] text-fg-muted">{errorMessage(activitiesQuery.error)}</p>
-        <Button variant="outline" size="sm" onClick={() => void activitiesQuery.refetch()}>
+      <Card className="p-6 text-center">
+        <p className="text-[14px] font-medium text-fg">管理列表加载失败</p>
+        <p className="mt-1 text-[12px] text-fg-muted">{errorMessage(activitiesQuery.error)}</p>
+        <Button
+          variant="outline"
+          size="sm"
+          className="mt-3"
+          onClick={() => void activitiesQuery.refetch()}
+        >
           重试
         </Button>
       </Card>
     );
   }
 
-  if (activities.length === 0) {
-    return (
-      <Card>
-        <EmptyState
-          icon={<ClipboardList className="size-5" />}
-          title="当前没有开放报名的活动"
-          description="先在上方新建报名活动，再回来建组别；学生只看得见开放中活动下的组别。"
-        />
-      </Card>
-    );
-  }
-
   return (
     <div className="space-y-4">
-      <Card padding="sm">
-        <Field
-          label="管理哪个活动"
-          hint={
-            selectedActivity
-              ? `${formatRange(selectedActivity.startAt, selectedActivity.endAt)} · ${groups.length} 个组别`
-              : '列出本班所有可报名的活动（含草稿与已结束）'
-          }
-        >
-          <Select
-            value={activityId ?? ''}
-            onChange={(event) => setActivityId(event.target.value)}
-            className="h-11 sm:h-9"
-            options={activities.map((item) => ({
-              value: item.id,
-              label: `${item.title} · ${ACTIVITY_STATUS_META[item.status]?.label ?? item.status} · ${formatDateTime(item.startAt)}`,
-            }))}
-          />
-        </Field>
-
-        {/*
-          草稿必须能从这里发布出去。
-          否则「新建报名活动」建完就卡在草稿：学生看板按 open 过滤看不到，
-          管理页以前也按 open 过滤看不到 —— 建了个幽灵。
-        */}
-        {selectedActivity ? (
-          <div className="mt-2 flex items-center justify-between gap-2 rounded-[10px] bg-surface-2 px-3 py-2">
-            <span className="text-[12px] text-fg-muted">
-              当前状态 · {ACTIVITY_STATUS_META[selectedActivity.status]?.label ?? selectedActivity.status}
-              {selectedActivity.status === 'draft' ? '（学生还看不到）' : ''}
-            </span>
-            {selectedActivity.status === 'draft' || selectedActivity.status === 'paused' ? (
-              <Button
-                className="h-11 shrink-0 sm:h-9"
-                loading={setStatus.isPending}
-                onClick={() => setStatus.mutate({ activityId: selectedActivity.id, next: 'open', classCode })}
+      {/* 顶部筛选 + 操作栏 */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {STATUS_TABS.map((t) => {
+            const active = statusFilter === t.value;
+            return (
+              <button
+                key={t.value}
+                type="button"
+                onClick={() => setStatusFilter(t.value)}
+                className={cn(
+                  'inline-flex h-8 items-center gap-1 rounded-full border px-3 text-[12px] font-medium transition-colors',
+                  active
+                    ? 'border-brand bg-brand text-brand-fg'
+                    : 'border-border bg-surface text-fg-muted hover:bg-surface-hover hover:text-fg',
+                )}
               >
-                发布
-              </Button>
-            ) : selectedActivity.status === 'open' ? (
-              <Button
-                variant="outline"
-                className="h-11 shrink-0 sm:h-9"
-                loading={setStatus.isPending}
-                onClick={() => setStatus.mutate({ activityId: selectedActivity.id, next: 'closed', classCode })}
-              >
-                结束报名
-              </Button>
-            ) : null}
-          </div>
-        ) : null}
-      </Card>
-
-      <section className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-[15px] font-semibold text-fg">组别</h2>
-          <div className="flex flex-wrap items-center gap-2">
-            {selectedActivity ? (
-              <span className="inline-flex items-center gap-1 text-[12px] text-fg-muted">
-                <CalendarDays className="size-3.5" aria-hidden />
-                {selectedActivity.title}
-              </span>
-            ) : null}
-            {activityId ? (
-              <Button
-                variant="outline"
-                className="h-11 sm:h-9"
-                leftIcon={<Plus className="size-4" />}
-                onClick={openCreate}
-              >
-                新建组别
-              </Button>
-            ) : null}
-          </div>
+                <span>{t.label}</span>
+                <span className={cn('tabular-nums text-[11px]', active ? 'opacity-90' : 'text-fg-subtle')}>
+                  {statusCounts[t.value]}
+                </span>
+              </button>
+            );
+          })}
         </div>
 
-        {groupsQuery.isError ? (
-          <Card className="flex flex-col items-center gap-2 py-10 text-center">
-            <p className="text-[13px] font-medium text-fg">组别加载失败</p>
-            <p className="max-w-sm text-[12px] text-fg-muted">{errorMessage(groupsQuery.error)}</p>
-            <Button variant="outline" size="sm" onClick={() => void groupsQuery.refetch()}>
-              重试
-            </Button>
-          </Card>
-        ) : groupsQuery.isLoading ? (
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            {Array.from({ length: 3 }).map((_, index) => (
-              <Card key={index} className="space-y-3">
-                <Skeleton className="h-4 w-1/2" />
-                <Skeleton className="h-3 w-3/4" />
-                <Skeleton className="h-2 w-full" />
-                <Skeleton className="h-11 w-full rounded-[10px]" />
-              </Card>
-            ))}
-          </div>
-        ) : groups.length === 0 ? (
-          <Card>
-            <EmptyState
-              icon={<ClipboardList className="size-5" />}
-              title="这个活动还没有组别"
-              description="组别是报名的前提：建好之后学生才能在「报名」页看到并报名。"
-              action={
-                activityId ? (
-                  <Button leftIcon={<Plus className="size-4" />} onClick={openCreate}>
-                    新建组别
-                  </Button>
-                ) : undefined
-              }
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative w-48 sm:w-56">
+            <Search
+              className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-fg-subtle"
+              aria-hidden
             />
-          </Card>
-        ) : (
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            {groups.map((group) => (
-              <GroupCard
-                key={group.id}
-                group={group}
-                canManage
-                activityOpen={selectedActivity?.status === 'open'}
-                limits={
-                  groupsQuery.data
-                    ? {
-                        maxGroups: groupsQuery.data.maxGroups,
-                        myActiveCount: groupsQuery.data.myActiveCount,
-                      }
-                    : undefined
-                }
-                registering={pendingGroupIds.has(group.id)}
-                onRegister={() => register.mutate({ groupId: group.id, activityId: group.activityId })}
-                onOpenDetail={() => setDetailGroup(group)}
-                onEdit={() => openEdit(group)}
-                onDelete={() => setDeleteTarget(group)}
-                deleting={removeGroup.isPending && deleteTarget?.id === group.id}
-              />
-            ))}
+            <Input
+              value={keyword}
+              onChange={(e) => setKeyword(e.currentTarget.value)}
+              placeholder="搜索活动…"
+              className="h-8 pr-7 pl-8 text-[12.5px]"
+              aria-label="搜索活动"
+            />
+            {keyword ? (
+              <button
+                type="button"
+                onClick={() => setKeyword('')}
+                aria-label="清空搜索"
+                className="absolute top-1/2 right-1.5 inline-flex size-5 -translate-y-1/2 items-center justify-center rounded text-fg-subtle hover:text-fg"
+              >
+                <X className="size-3.5" />
+              </button>
+            ) : null}
           </div>
-        )}
-      </section>
 
-      <RegistrationsDialog
-        open={Boolean(detailGroup)}
+          <Button
+            variant={showPollTemplates ? 'primary' : 'outline'}
+            size="sm"
+            leftIcon={<Sparkles className="size-3.5" />}
+            onClick={() => setShowPollTemplates((v) => !v)}
+          >
+            快捷投票
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            leftIcon={<RefreshCw className="size-3.5" />}
+            loading={activitiesQuery.isFetching || groupsQuery.isFetching}
+            onClick={() => {
+              void activitiesQuery.refetch();
+              if (effectiveId) void groupsQuery.refetch();
+            }}
+          >
+            刷新
+          </Button>
+        </div>
+      </div>
+
+      {/* 可折叠的快捷投票模板 */}
+      {showPollTemplates ? (
+        <QuickPollPanel
+          classCode={classCode}
+          onCreatedPoll={(newId) => {
+            setStatusFilter('all');
+            onSelectActivity(newId);
+            setShowPollTemplates(false);
+          }}
+        />
+      ) : null}
+
+      {/* 空态 */}
+      {allActivities.length === 0 ? (
+        <EmptyState
+          title="还没有创建过报名活动"
+          description="点击下方按钮，填好活动标题与组别即可一步发布。"
+          action={
+            <Button leftIcon={<Plus className="size-4" />} onClick={onOpenCreate}>
+              新建报名活动
+            </Button>
+          }
+        />
+      ) : (
+        <div className="grid gap-4 lg:grid-cols-12">
+          {/* 左侧：活动列表 */}
+          <aside className="space-y-2 lg:col-span-4">
+            <div className="flex items-center justify-between px-0.5 text-[12px] text-fg-muted">
+              <span>活动列表（{filteredActivities.length}）</span>
+              <button
+                type="button"
+                onClick={onOpenCreate}
+                className="inline-flex items-center gap-1 font-medium text-brand hover:underline"
+              >
+                <Plus className="size-3.5" />
+                新建
+              </button>
+            </div>
+
+            {filteredActivities.length === 0 ? (
+              <Card className="p-5 text-center">
+                <p className="text-[13px] text-fg-muted">当前筛选下没有活动</p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="mt-2"
+                  onClick={() => {
+                    setStatusFilter('all');
+                    setKeyword('');
+                  }}
+                >
+                  查看全部
+                </Button>
+              </Card>
+            ) : (
+              <div className="space-y-2">
+                {filteredActivities.map((act) => {
+                  const selected = act.id === effectiveId;
+                  const meta = ACTIVITY_STATUS_META[act.status] ?? { label: act.status, tone: 'neutral' };
+                  return (
+                    <div
+                      key={act.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => onSelectActivity(act.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onSelectActivity(act.id);
+                        }
+                      }}
+                      className={cn(
+                        'group cursor-pointer rounded-card border p-3 transition-all',
+                        selected
+                          ? 'border-brand bg-brand/[0.04] ring-1 ring-brand/30'
+                          : 'border-border bg-surface hover:border-border-strong hover:bg-surface-2',
+                      )}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="line-clamp-2 text-[13.5px] font-semibold text-fg">
+                          {act.title}
+                        </span>
+                        <Badge tone={meta.tone} dot className="shrink-0">
+                          {meta.label}
+                        </Badge>
+                      </div>
+                      <div className="mt-1.5 flex items-center justify-between gap-2 text-[11.5px] text-fg-muted">
+                        <span className="tabular-nums">
+                          {act.groupCount ?? 0} 组 · {act.signupCount ?? 0} 人已报
+                        </span>
+                        <button
+                          type="button"
+                          title="删除活动"
+                          aria-label={`删除活动 ${act.title}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDeletingActivity(act);
+                          }}
+                          className="inline-flex size-6 items-center justify-center rounded text-fg-subtle opacity-70 transition-colors hover:bg-danger/10 hover:text-danger group-hover:opacity-100"
+                        >
+                          <Trash2 className="size-3.5" />
+                        </button>
+                      </div>
+                      <p className="mt-1 text-[11px] text-fg-subtle">
+                        截止 {formatDateTime(act.endAt)}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </aside>
+
+          {/* 右侧：活动管理工作区 */}
+          <main className="space-y-4 lg:col-span-8">
+            {selectedActivity ? (
+              <>
+                <Card className="space-y-3.5 p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-[17px] font-semibold text-fg">
+                          {selectedActivity.title}
+                        </h2>
+                        <Badge
+                          tone={ACTIVITY_STATUS_META[selectedActivity.status]?.tone ?? 'neutral'}
+                          dot
+                        >
+                          {ACTIVITY_STATUS_META[selectedActivity.status]?.label ?? selectedActivity.status}
+                        </Badge>
+                      </div>
+                      {selectedActivity.description ? (
+                        <p className="text-[13px] leading-relaxed text-fg-muted">
+                          {selectedActivity.description}
+                        </p>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-fg-muted">
+                    <span className="inline-flex items-center gap-1">
+                      <CalendarClock className="size-3.5 text-fg-subtle" />
+                      {formatRange(selectedActivity.startAt, selectedActivity.endAt)}
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <Users className="size-3.5 text-fg-subtle" />
+                      {maxGroupsText(selectedActivity.signupMaxGroups)}
+                    </span>
+                    <span className="tabular-nums text-fg-subtle">
+                      共 {stats.groupCount} 组 · 已确认 {stats.confirmed} / {stats.capacity}
+                      {stats.pending > 0 ? ` · 待审 ${stats.pending}` : ''}
+                    </span>
+                  </div>
+
+                  {/* 完整活动操作按钮条 */}
+                  <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-3">
+                    {selectedActivity.status === 'draft' ? (
+                      <Button
+                        size="sm"
+                        leftIcon={<Play className="size-3.5" />}
+                        loading={statusMutation.isPending}
+                        onClick={() =>
+                          statusMutation.mutate({ id: selectedActivity.id, status: 'open' })
+                        }
+                      >
+                        发布报名
+                      </Button>
+                    ) : null}
+
+                    {selectedActivity.status === 'open' ? (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          leftIcon={<Pause className="size-3.5" />}
+                          loading={statusMutation.isPending}
+                          onClick={() =>
+                            statusMutation.mutate({ id: selectedActivity.id, status: 'paused' })
+                          }
+                        >
+                          暂停报名
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          leftIcon={<Square className="size-3.5" />}
+                          loading={statusMutation.isPending}
+                          onClick={() =>
+                            statusMutation.mutate({ id: selectedActivity.id, status: 'closed' })
+                          }
+                        >
+                          结束报名
+                        </Button>
+                      </>
+                    ) : null}
+
+                    {selectedActivity.status === 'paused' ? (
+                      <>
+                        <Button
+                          size="sm"
+                          leftIcon={<Play className="size-3.5" />}
+                          loading={statusMutation.isPending}
+                          onClick={() =>
+                            statusMutation.mutate({ id: selectedActivity.id, status: 'open' })
+                          }
+                        >
+                          恢复报名
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          leftIcon={<Square className="size-3.5" />}
+                          loading={statusMutation.isPending}
+                          onClick={() =>
+                            statusMutation.mutate({ id: selectedActivity.id, status: 'closed' })
+                          }
+                        >
+                          结束报名
+                        </Button>
+                      </>
+                    ) : null}
+
+                    {selectedActivity.status === 'closed' ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        leftIcon={<RotateCcw className="size-3.5" />}
+                        loading={statusMutation.isPending}
+                        onClick={() =>
+                          statusMutation.mutate({ id: selectedActivity.id, status: 'open' })
+                        }
+                      >
+                        重新开放
+                      </Button>
+                    ) : null}
+
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      leftIcon={<Pencil className="size-3.5" />}
+                      onClick={() => setEditingActivity(selectedActivity)}
+                    >
+                      编辑活动
+                    </Button>
+
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      leftIcon={<Copy className="size-3.5" />}
+                      loading={duplicateMutation.isPending}
+                      onClick={() => duplicateMutation.mutate(selectedActivity.id)}
+                    >
+                      复制活动
+                    </Button>
+
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="ml-auto text-danger hover:bg-danger/10 hover:text-danger"
+                      leftIcon={<Trash2 className="size-3.5" />}
+                      onClick={() => setDeletingActivity(selectedActivity)}
+                    >
+                      删除活动
+                    </Button>
+                  </div>
+                </Card>
+
+                {/* 组别管理区 */}
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-[14.5px] font-semibold text-fg">
+                        报名组别（{groups.length}）
+                      </h3>
+                      <p className="text-[12px] text-fg-muted">
+                        点击「明细」可审核待审申请、代报同学、移出成员或导出 CSV
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      leftIcon={<Plus className="size-4" />}
+                      onClick={() => {
+                        setEditingGroup(null);
+                        setGroupDialogOpen(true);
+                      }}
+                    >
+                      新建组别
+                    </Button>
+                  </div>
+
+                  {groupsQuery.isLoading ? (
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <Skeleton className="h-44 w-full rounded-card" />
+                      <Skeleton className="h-44 w-full rounded-card" />
+                    </div>
+                  ) : groupsQuery.isError ? (
+                    <Card className="p-5 text-center">
+                      <p className="text-[13px] text-danger">{errorMessage(groupsQuery.error)}</p>
+                    </Card>
+                  ) : groups.length === 0 ? (
+                    <EmptyState
+                      size="sm"
+                      title="还没有报名组别"
+                      description="至少新建一个组别，发布后同学才能报名。"
+                      action={
+                        <Button
+                          size="sm"
+                          leftIcon={<Plus className="size-4" />}
+                          onClick={() => {
+                            setEditingGroup(null);
+                            setGroupDialogOpen(true);
+                          }}
+                        >
+                          新建第一个组别
+                        </Button>
+                      }
+                    />
+                  ) : (
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {groups.map((group) => (
+                        <GroupCard
+                          key={group.id}
+                          group={group}
+                          activity={selectedActivity}
+                          canManage
+                          onOpenDetail={() => setDetailGroup(group)}
+                          onEdit={() => {
+                            setEditingGroup(group);
+                            setGroupDialogOpen(true);
+                          }}
+                          onDelete={() => setDeletingGroup(group)}
+                          deleting={
+                            deleteGroupMutation.isPending && deletingGroup?.id === group.id
+                          }
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {showPoll ? (
+                  <LivePollBreakdown title={selectedActivity.title} groups={groups} />
+                ) : null}
+
+                <RosterCard activityId={selectedActivity.id} />
+              </>
+            ) : (
+              <EmptyState
+                size="sm"
+                title="请选择左侧的一场活动"
+                description="选中后可编辑活动信息、管理组别、审核名单或删除活动。"
+              />
+            )}
+          </main>
+        </div>
+      )}
+
+      {/* 编辑活动弹窗 */}
+      <SignupActivityDialog
+        open={Boolean(editingActivity)}
         onOpenChange={(open) => {
-          if (!open) setDetailGroup(null);
+          if (!open) setEditingActivity(null);
         }}
-        group={detailGroup}
-        activityId={detailGroup?.activityId ?? activityId ?? ''}
+        classCode={classCode}
+        activity={editingActivity}
       />
 
-      <GroupFormDialog
-        open={formOpen}
-        onOpenChange={(open) => {
-          setFormOpen(open);
-          if (!open) setEditingGroup(null);
-        }}
-        activityId={activityId ?? ''}
-        group={editingGroup}
-      />
-
+      {/* 删除活动二次确认 */}
       <Dialog
-        open={Boolean(deleteTarget)}
+        open={Boolean(deletingActivity)}
         onOpenChange={(open) => {
-          if (!open) setDeleteTarget(null);
+          if (!open && !deleteActivityMutation.isPending) setDeletingActivity(null);
         }}
-        title="删除组别？"
+        title="确认删除该活动？"
         description={
-          deleteTarget
-            ? `「${deleteTarget.name}」· ${MODE_META[deleteTarget.mode]?.label ?? deleteTarget.mode}`
+          deletingActivity
+            ? `确定删除「${deletingActivity.title}」吗？删除后将从活动列表与学生报名页移除（历史记录在数据库中归档保留）。`
             : undefined
         }
-        dismissible={!removeGroup.isPending}
+        dismissible={!deleteActivityMutation.isPending}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setDeleteTarget(null)} disabled={removeGroup.isPending}>
-              保留
+            <Button
+              variant="ghost"
+              disabled={deleteActivityMutation.isPending}
+              onClick={() => setDeletingActivity(null)}
+            >
+              取消
             </Button>
             <Button
               variant="danger"
-              loading={removeGroup.isPending}
-              onClick={() =>
-                deleteTarget &&
-                removeGroup.mutate({ groupId: deleteTarget.id, activityId: deleteTarget.activityId })
-              }
+              loading={deleteActivityMutation.isPending}
+              onClick={() => {
+                if (deletingActivity) deleteActivityMutation.mutate(deletingActivity.id);
+              }}
             >
               确认删除
             </Button>
           </>
         }
       >
-        <ul className="list-disc space-y-1 pl-5 text-[12px] leading-relaxed text-fg-muted">
-          <li>组里还有报名记录时不能被删除，先把人移出或取消报名。</li>
-          <li>删除后学生看不到这个组别，已产生的记录不会自动清理。</li>
-        </ul>
+        {deletingActivity && (deletingActivity.signupCount ?? 0) > 0 ? (
+          <p className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-[12.5px] text-fg">
+            注意：该活动当前已有 <strong>{deletingActivity.signupCount}</strong> 条有效报名记录。如需保留导出，建议先在组别明细中导出 CSV 再删除。
+          </p>
+        ) : (
+          <p className="text-[13px] text-fg-muted">删除操作会立即生效，列表会自动切换到下一场活动。</p>
+        )}
       </Dialog>
+
+      {/* 新建/编辑组别弹窗 */}
+      {selectedActivity ? (
+        <GroupFormDialog
+          open={groupDialogOpen}
+          onOpenChange={setGroupDialogOpen}
+          activityId={selectedActivity.id}
+          group={editingGroup}
+        />
+      ) : null}
+
+      {/* 删除组别二次确认 */}
+      <Dialog
+        open={Boolean(deletingGroup)}
+        onOpenChange={(open) => {
+          if (!open && !deleteGroupMutation.isPending) setDeletingGroup(null);
+        }}
+        title="确认删除组别？"
+        description={
+          deletingGroup ? `即将删除组别「${deletingGroup.name}」。` : undefined
+        }
+        dismissible={!deleteGroupMutation.isPending}
+        footer={
+          <>
+            <Button
+              variant="ghost"
+              disabled={deleteGroupMutation.isPending}
+              onClick={() => setDeletingGroup(null)}
+            >
+              取消
+            </Button>
+            <Button
+              variant="danger"
+              loading={deleteGroupMutation.isPending}
+              onClick={() => {
+                if (deletingGroup) deleteGroupMutation.mutate(deletingGroup);
+              }}
+            >
+              确认删除
+            </Button>
+          </>
+        }
+      >
+        {deletingGroup &&
+        deletingGroup.confirmed + deletingGroup.waitlist + deletingGroup.pending > 0 ? (
+          <p className="rounded-lg border border-danger/30 bg-danger-soft px-3 py-2 text-[12.5px] text-fg">
+            该组别目前仍有{' '}
+            <strong>
+              {deletingGroup.confirmed + deletingGroup.waitlist + deletingGroup.pending}
+            </strong>{' '}
+            条有效报名，请先点「明细」移出或拒绝后再删除。
+          </p>
+        ) : (
+          <p className="text-[13px] text-fg-muted">
+            该组别当前无有效报名，删除后将连同已取消/已拒绝的历史记录一并清理。
+          </p>
+        )}
+      </Dialog>
+
+      {/* 组别报名明细弹窗 */}
+      {selectedActivity ? (
+        <RegistrationsDialog
+          open={Boolean(detailGroup)}
+          onOpenChange={(open) => {
+            if (!open) setDetailGroup(null);
+          }}
+          group={detailGroup}
+          activityId={selectedActivity.id}
+        />
+      ) : null}
     </div>
   );
 }

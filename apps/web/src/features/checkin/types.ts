@@ -61,6 +61,12 @@ export interface ActivityRow {
   leaveCount?: number;
   /** 应到人数（班级在册） */
   totalMembers: number;
+  /** 报名活动：每人最多报几个组别（0 = 不限） */
+  signupMaxGroups?: number;
+  /** 报名组别数（列表卡直接展示） */
+  groupCount?: number;
+  /** 有效报名人次（confirmed + waitlist + pending） */
+  signupCount?: number;
 }
 
 export interface CheckinStats {

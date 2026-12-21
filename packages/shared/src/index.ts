@@ -303,6 +303,21 @@ export function resolveScorePolicy(raw: unknown): ResolvedScorePolicy {
   };
 }
 
+export const SIGNUP_MODES = ['M1', 'M2', 'M3', 'M4', 'M5'] as const;
+export const REGISTRATION_STATUSES = ['pending', 'confirmed', 'waitlist', 'rejected', 'cancelled'] as const;
+
+export const createGroupSchema = z.object({
+  name: z.string().trim().min(1).max(64),
+  description: z.string().max(255).optional(),
+  capacity: z.number().int().min(0).max(10000),
+  mode: z.enum(SIGNUP_MODES).default('M1'),
+  perUserLimit: z.number().int().min(1).max(10).default(1),
+  allowWaitlist: z.boolean().default(true),
+  mutexKey: z.string().max(32).default(''),
+  sortOrder: z.number().int().default(0),
+});
+export type CreateGroupInput = z.infer<typeof createGroupSchema>;
+
 export const createActivitySchema = z.object({
   title: z.string().trim().min(1).max(128),
   classCode: z.string().regex(CLASS_CODE_RE),
@@ -315,14 +330,22 @@ export const createActivitySchema = z.object({
   code: z.string().max(40).optional(),
   /**
    * 活动用途：true=签到活动（默认），false=**纯报名活动**。
-   *
-   * 之前建活动接口没有这个字段，service 也不写，于是所有界面新建的活动
-   * 都吃 schema 默认值 `true`，永远进不了报名页（报名页只列
-   * `checkinEnabled=false` 或已建组别的活动）。结果就是「报名活动建不出来」。
    */
   checkinEnabled: z.boolean().optional(),
+  /** 报名活动：同一人在此活动最多报几个组别（0 表示不限，默认 2） */
+  signupMaxGroups: z.number().int().min(0).max(50).optional(),
+  /** 纯报名活动创建后是否立即发布为 open（默认 false 落 draft；带初始组别时可一步发布） */
+  publishNow: z.boolean().optional(),
+  /** 创建活动时可选同步创建的初始报名组别（同一事务原子写入） */
+  groups: z.array(createGroupSchema).max(50).optional(),
 });
 export type CreateActivityInput = z.infer<typeof createActivitySchema>;
+
+export const duplicateActivitySchema = z.object({
+  /** 复制活动时是否连同报名组别配置一起复制（不含报名记录），默认 true */
+  copyGroups: z.boolean().optional(),
+});
+export type DuplicateActivityInput = z.infer<typeof duplicateActivitySchema>;
 
 export const updateActivityStatusSchema = z.object({
   status: z.enum(ACTIVITY_STATUSES),
@@ -359,21 +382,6 @@ export const manualMarkSchema = z.object({
 // ===========================================================================
 // 报名
 // ===========================================================================
-
-export const SIGNUP_MODES = ['M1', 'M2', 'M3', 'M4', 'M5'] as const;
-export const REGISTRATION_STATUSES = ['pending', 'confirmed', 'waitlist', 'rejected', 'cancelled'] as const;
-
-export const createGroupSchema = z.object({
-  name: z.string().trim().min(1).max(64),
-  description: z.string().max(255).optional(),
-  capacity: z.number().int().min(0).max(10000),
-  mode: z.enum(SIGNUP_MODES).default('M1'),
-  perUserLimit: z.number().int().min(1).max(10).default(1),
-  allowWaitlist: z.boolean().default(true),
-  mutexKey: z.string().max(32).default(''),
-  sortOrder: z.number().int().default(0),
-});
-export type CreateGroupInput = z.infer<typeof createGroupSchema>;
 
 export const registerSchema = z.object({
   groupId: z.string(),

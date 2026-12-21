@@ -38,8 +38,8 @@ export class DownloadController {
   @Public()
   @Get(':token')
   @Header('Cache-Control', 'no-store')
-  ticket(@Param('token') token: string, @Res() res: Response) {
-    const t = this.tickets.take(token);
+  async ticket(@Param('token') token: string, @Res() res: Response) {
+    const t = await this.tickets.takeAsync(token);
     // ASCII 兜底名 + RFC5987 真实名，两个都给，兼容各种下载器
     const fallback = 'download';
     const encoded = encodeURIComponent(t.name);

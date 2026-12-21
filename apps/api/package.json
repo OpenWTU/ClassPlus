@@ -7,7 +7,7 @@
     "start": "node dist/main.js",
     "start:dev": "tsc -p tsconfig.json --watch",
     "lint": "tsc -p tsconfig.json --noEmit",
-    "test": "tsc -p tsconfig.json && node --test dist/modules/checkin/checkin.pure-test.js dist/modules/signup/signup.pure-test.js dist/modules/push/push.pure-test.js dist/modules/push/checkin-reminder.pure-test.js dist/modules/score/score.pure-test.js dist/modules/file/file.policy.pure-test.js dist/modules/file/storage.service.pure-test.js dist/modules/file/file-lock.pure-test.js dist/auth/auth.pure-test.js dist/common/rate-limit.pure-test.js dist/modules/checkin/checkin-export.pure-test.js dist/modules/file/file-upload.helpers.pure-test.js"
+    "test": "tsc -p tsconfig.json && node --test dist/modules/checkin/checkin.pure-test.js dist/modules/signup/signup.pure-test.js dist/modules/push/push.pure-test.js dist/modules/push/checkin-reminder.pure-test.js dist/modules/score/score.pure-test.js dist/modules/file/file.policy.pure-test.js dist/modules/file/storage.service.pure-test.js dist/modules/file/file-lock.pure-test.js dist/auth/auth.pure-test.js dist/common/rate-limit.pure-test.js dist/modules/checkin/checkin-export.pure-test.js dist/modules/file/file-upload.helpers.pure-test.js dist/common/distributed-lock.pure-test.js dist/common/http-security.pure-test.js"
   },
   "dependencies": {
     "@classplus/db": "workspace:*",

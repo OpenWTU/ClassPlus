@@ -1,5 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { randomBytes } from 'node:crypto';
 import type { BufferedRealtimeEvent, CheckinCountPayload, RealtimeEventKind } from '@classplus/shared';
+import { RedisService } from '../../common/redis.service';
 import { RealtimeBuffer } from './realtime.buffer';
 
 /**
@@ -31,11 +33,41 @@ export class RealtimePublisher {
 
   /** 计数合并窗口 */
   private readonly mergeMs = 5_000;
+  private readonly nodeId = randomBytes(6).toString('hex');
+  private redisSubscribed = false;
 
-  constructor(private readonly buffer: RealtimeBuffer) {}
+  constructor(
+    private readonly buffer: RealtimeBuffer,
+    @Optional() private readonly redis?: RedisService,
+  ) {}
 
   attach(sink: (event: BufferedRealtimeEvent) => number): void {
     this.sink = sink;
+    if (this.redis?.enabled && !this.redisSubscribed) {
+      this.redisSubscribed = true;
+      void this.redis.subscribe('cp:realtime:events', (raw) => {
+        try {
+          const msg = JSON.parse(raw) as {
+            originNodeId?: string;
+            classCode: string;
+            kind: RealtimeEventKind;
+            payload: Record<string, unknown>;
+          };
+          if (msg.originNodeId === this.nodeId) return;
+          this.dispatchLocal(msg.classCode, msg.kind, msg.payload);
+        } catch (err) {
+          this.log.warn(`解析跨节点实时事件失败: ${(err as Error).message}`);
+        }
+      });
+    }
+  }
+
+  private dispatchLocal(classCode: string, kind: RealtimeEventKind, payload: Record<string, unknown>): number {
+    if (!this.sink) return 0;
+    const event = this.buffer.push(classCode, kind, payload);
+    const sent = this.sink(event);
+    if (sent > 0) this.log.debug(`${kind} seq=${event.seq} → ${classCode} 推给 ${sent} 个连接`);
+    return sent;
   }
 
   /** 当前序号：客户端重连时用它对齐 */
@@ -55,12 +87,15 @@ export class RealtimePublisher {
    * 没人听是常态（大家都在同一时刻退出也是常态），不是异常。
    */
   publish(classCode: string, kind: RealtimeEventKind, payload: Record<string, unknown>): number {
+    if (this.redis?.enabled) {
+      void this.redis.publish(
+        'cp:realtime:events',
+        JSON.stringify({ originNodeId: this.nodeId, classCode, kind, payload }),
+      );
+    }
     if (!this.sink) return 0;
     try {
-      const event = this.buffer.push(classCode, kind, payload);
-      const sent = this.sink(event);
-      if (sent > 0) this.log.debug(`${kind} seq=${event.seq} → ${classCode} 推给 ${sent} 个连接`);
-      return sent;
+      return this.dispatchLocal(classCode, kind, payload);
     } catch (e) {
       // 实时推送失败绝不能影响"业务已经写进库"这个事实
       this.log.warn(`实时推送失败（${kind}）：${(e as Error).message}`);

@@ -39,8 +39,6 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.webkit.WebSettingsCompat
-import androidx.webkit.WebViewFeature
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -455,43 +453,7 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun configureWebView() {
-        val settings = webView.settings
-        settings.javaScriptEnabled = true
-        settings.domStorageEnabled = true
-        /*
-         * 不设 `databaseEnabled`（WebSQL）。
-         * 该 API 在 API 33 起废弃、WebSQL 从 Chromium 起就已移除，
-         * 设成 true 也只是个空调用。网页用的是 localStorage +
-         * IndexedDB，`domStorageEnabled` 已覆盖前者，后者默认可用。
-         */
-        settings.setSupportZoom(false)
-        settings.builtInZoomControls = false
-        settings.loadWithOverviewMode = true
-        settings.useWideViewPort = true
-        settings.javaScriptCanOpenWindowsAutomatically = true
-        settings.mediaPlaybackRequiresUserGesture = false
-        settings.allowFileAccess = false
-        settings.allowContentAccess = true
-        settings.setGeolocationEnabled(true)
-        // UA 末尾追加标记供网页识别 App。
-        // ⚠️ 绝不带版本号：lib/device.ts 把 UA 哈希进 deviceId，
-        //    版号进 UA 等于每次升级都换 deviceId，设备风控天天误报新设备。
-        settings.userAgentString = settings.userAgentString + " ClassPlusApp/1.0"
-
-        CookieManager.getInstance().setAcceptCookie(true)
-
-        /**
-         * 关掉 WebView 的"算法暗化"。
-         *
-         * 本站在 `styles.css` 里自己实现了完整的暗色主题（`.dark` 类 + `prefers-color-scheme`
-         * 预热脚本）。开启算法暗化后 WebView 会再反色一遍 ——
-         * 结果是暗色模式下发灰、蓝色变紫，看起来像显示器坏了。
-         *
-         * 算法暗化只该用于"完全没做暗色适配"的页面。
-         */
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
-            WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, false)
-        }
+        WebViewConfigurator.applySafeSettings(webView)
 
         val bridge = JsBridge(this)
         webView.addJavascriptInterface(bridge, "ClassPlusNative")

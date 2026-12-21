@@ -1,4 +1,5 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Logger } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Logger, Optional } from '@nestjs/common';
+import { DistributedLockService } from '../../common/distributed-lock';
 import { Cron } from '@nestjs/schedule';
 import QRCode from 'qrcode';
 import type { Activity } from '@classplus/db';
@@ -103,6 +104,7 @@ export class ActivityService {
     private readonly roster: ActivityRosterService,
     /** 活动关闭时自动结算，见 sweepExpired */
     private readonly settle: SettleService,
+    @Optional() private readonly locks?: DistributedLockService,
   ) {}
 
   // ---------------------------------------------------------------- 权限
@@ -302,12 +304,19 @@ export class ActivityService {
    */
   @Cron('*/5 * * * *', { timeZone: 'Asia/Shanghai', name: 'activity-sweep' })
   async sweepAll(): Promise<void> {
-    try {
-      await this.sweepPending();
-      await this.sweepExpired();
-      await this.settleClosedUnsettled();
-    } catch (err) {
-      this.log.warn(`定时扫活动失败: ${(err as Error).message}`);
+    const run = async () => {
+      try {
+        await this.sweepPending();
+        await this.sweepExpired();
+        await this.settleClosedUnsettled();
+      } catch (err) {
+        this.log.warn(`定时扫活动失败: ${(err as Error).message}`);
+      }
+    };
+    if (this.locks) {
+      await this.locks.runExclusive('cron:activity-sweep', 240_000, run);
+    } else {
+      await run();
     }
   }
 

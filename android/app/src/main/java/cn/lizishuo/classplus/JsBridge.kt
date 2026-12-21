@@ -2,6 +2,7 @@ package cn.lizishuo.classplus
 
 import android.app.NotificationManager
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import android.webkit.JavascriptInterface
 import kotlinx.coroutines.launch
@@ -554,6 +555,57 @@ class JsBridge(private val activity: MainActivity) {
     private fun notificationsEnabled(): Boolean {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         return nm.areNotificationsEnabled()
+    }
+
+    /* ================================================================ 扩展原生能力 */
+
+    /** 调用系统原生分享面板分享文本（如活动链接、课表摘要） */
+    @JavascriptInterface
+    fun shareText(title: String?, text: String?): Boolean {
+        if (!activity.isTrustedPage()) return false
+        val body = (text ?: "").trim()
+        if (body.isEmpty()) return false
+        val subject = (title ?: "").trim()
+        ui {
+            try {
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    if (subject.isNotEmpty()) putExtra(Intent.EXTRA_SUBJECT, subject)
+                    putExtra(Intent.EXTRA_TEXT, body)
+                }
+                activity.startActivity(Intent.createChooser(intent, subject.ifEmpty { "分享" }))
+            } catch (_: Exception) {
+                /* 无可用分享目标时静默忽略 */
+            }
+        }
+        return true
+    }
+
+    /** 临时调节当前窗口屏幕亮度（0.05..1.0 用于亮码扫码；传负数恢复系统自动亮度） */
+    @JavascriptInterface
+    fun setScreenBrightness(level: Float): Boolean {
+        if (!activity.isTrustedPage()) return false
+        ui {
+            val lp = activity.window.attributes
+            lp.screenBrightness = if (level < 0f) {
+                android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            } else {
+                level.coerceIn(0.05f, 1.0f)
+            }
+            activity.window.attributes = lp
+        }
+        return true
+    }
+
+    /** 前端完成签到或调课后立即触发桌面 Glance 小组件刷新 */
+    @JavascriptInterface
+    fun refreshWidgetsNow(): Boolean {
+        if (!activity.isTrustedPage()) return false
+        val appCtx = context.applicationContext
+        AppScope.io.launch {
+            runCatching { WidgetData.refresh(appCtx) }
+        }
+        return true
     }
 
     /** 在 UI 线程执行（`@JavascriptInterface` 方法不在 UI 线程上） */

@@ -174,6 +174,11 @@
                     android:scheme="classplus"
                     android:host="open" />
             </intent-filter>
+
+            <!-- 桌面图标长按快捷方式：签到 / 课表 / 通知 / 待办 -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
 
         <!--
@@ -254,6 +259,18 @@
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
             </intent-filter>
         </receiver>
+
+        <!-- 系统控制中心一键签到快捷磁贴 -->
+        <service
+            android:name=".CheckinQuickTileService"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_round"
+            android:label="@string/tile_checkin_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
         <!-- 自更新：APK 走 content:// 交给系统安装器，不暴露文件路径 -->
         <provider

@@ -1,10 +1,12 @@
-import { ConflictException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable, Logger, Optional } from '@nestjs/common';
+import { DistributedLockService } from '../../common/distributed-lock';
 import { roleRank } from '@classplus/shared';
 import { accessRank } from '../file/file.policy';
 import { withFilePathLocks } from '../file/file-lock';
 import { Cron } from '@nestjs/schedule';
 import type { AuthContext } from '@classplus/shared';
 import { PrismaService } from '../../prisma/prisma.service';
+import { QUERY_LIMITS } from '../../common/query-limits';
 import { CheckinService } from '../checkin/checkin.service';
 import { StorageService } from '../file/storage.service';
 import { TimetableService } from '../timetable/timetable.service';
@@ -32,21 +34,29 @@ export class ArchiveService {
     private readonly storage: StorageService,
     private readonly checkins: CheckinService,
     private readonly timetable: TimetableService,
+    @Optional() private readonly locks?: DistributedLockService,
   ) {}
 
   /** 每天 03:00（东八区）整理前一天的签到 */
   @Cron('0 3 * * *', { timeZone: 'Asia/Shanghai', name: 'checkin-daily-archive' })
   async daily(): Promise<void> {
-    const { start, end } = this.yesterdayRange();
-    try {
-      const result = await this.archiveRange(start, end);
-      if (result.archived > 0 || result.failed > 0) {
-        this.log.log(
-          `归档完成 ${this.fmt(start)}：成功 ${result.archived}，失败 ${result.failed}，跳过 ${result.skipped}`,
-        );
+    const run = async () => {
+      const { start, end } = this.yesterdayRange();
+      try {
+        const result = await this.archiveRange(start, end);
+        if (result.archived > 0 || result.failed > 0) {
+          this.log.log(
+            `归档完成 ${this.fmt(start)}：成功 ${result.archived}，失败 ${result.failed}，跳过 ${result.skipped}`,
+          );
+        }
+      } catch (err) {
+        this.log.error(`归档失败 ${this.fmt(start)}: ${(err as Error).message}`);
       }
-    } catch (err) {
-      this.log.error(`归档失败 ${this.fmt(start)}: ${(err as Error).message}`);
+    };
+    if (this.locks) {
+      await this.locks.runExclusive('cron:checkin-daily-archive', 1_800_000, run);
+    } else {
+      await run();
     }
   }
 
@@ -70,6 +80,7 @@ export class ArchiveService {
     const upperBound = new Date(Math.min(end.getTime(), Date.now()));
 
     const activities = await this.prisma.activity.findMany({
+      take: QUERY_LIMITS.MAX_ACTIVITIES,
       where: {
         ...(opts.classCode ? { classCode: opts.classCode } : {}),
         endAt: { gte: start, lt: upperBound },
@@ -140,6 +151,7 @@ export class ArchiveService {
      * 两边口径不一致时会出现「归档了但状态页说没有」。
      */
     const markers = await this.prisma.appMeta.findMany({
+      take: QUERY_LIMITS.MAX_ARCHIVE_ITEMS,
       where: { key: { in: activities.map((a) => this.markerKey(a.id)) } },
       select: { key: true, value: true },
     });
@@ -155,6 +167,7 @@ export class ArchiveService {
     const paths = [...markerPath.values()];
     const files = paths.length
       ? await this.prisma.fileObject.findMany({
+          take: QUERY_LIMITS.MAX_ARCHIVE_ITEMS,
           where: {
             classCode,
             space: 'admin',

@@ -12,6 +12,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { noteCheckinDone } from '@/lib/pwa/register';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, errorMessage } from '@/lib/api';
 import { useClassCode } from '@/lib/auth';
@@ -298,7 +299,7 @@ export function useCheckinFocus(options: UseCheckinFocusOptions = {}): CheckinFo
        * 挑"签到成功"这个时刻，是因为用户此刻最有获得感 ——
        * 弹"装到桌面"顺理成章，而不是首屏打扰。
        */
-      void import('@/lib/pwa/register').then((m) => m.noteCheckinDone());
+      noteCheckinDone();
 
       /**
        * 静默采集环境指纹（仅 Android 壳）。

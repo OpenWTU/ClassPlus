@@ -6,6 +6,11 @@ import { WsAdapter } from '@nestjs/platform-ws';
 import type { Request, Response, NextFunction } from 'express';
 import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/all-exceptions.filter';
+import {
+  buildSecurityHeaders,
+  parseForbidNonWhitelisted,
+  parseTrustProxy,
+} from './common/http-security';
 
 function parseCorsOrigins(raw: string | undefined): string[] {
   return (raw || 'http://localhost:5173')
@@ -18,12 +23,12 @@ function parseCorsOrigins(raw: string | undefined): string[] {
  * 基础 HTTP 安全响应头（不依赖外部 helmet 包，零额外依赖）。
  * 与 Nginx 层安全头互补：即使 API 被直连或测试环境无 Nginx，仍保持纵深防御。
  */
+const SECURITY_HEADERS = buildSecurityHeaders(process.env.NODE_ENV === 'production');
+
 function securityHeaders(_req: Request, res: Response, next: NextFunction): void {
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-Frame-Options', 'DENY');
-  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('X-DNS-Prefetch-Control', 'off');
-  res.setHeader('Permissions-Policy', 'camera=(self), geolocation=(self), microphone=()');
+  for (const [key, value] of Object.entries(SECURITY_HEADERS)) {
+    res.setHeader(key, value);
+  }
   next();
 }
 
@@ -39,11 +44,15 @@ async function bootstrap() {
    * 当成同一来源，任意 40 次失败就能让全站无法登录；审计里的客户端 IP 也全错。
    * 只信任回环地址上的这一跳，客户端自己伪造的 X-Forwarded-For 不会生效。
    */
-  app.set('trust proxy', 'loopback');
+  app.set('trust proxy', parseTrustProxy(process.env.TRUST_PROXY));
 
   app.setGlobalPrefix('api');
   app.useGlobalPipes(
-    new ValidationPipe({ whitelist: true, transform: true, forbidNonWhitelisted: false }),
+    new ValidationPipe({
+      whitelist: true,
+      transform: true,
+      forbidNonWhitelisted: parseForbidNonWhitelisted(process.env.FORBID_NON_WHITELISTED),
+    }),
   );
   app.useGlobalFilters(new AllExceptionsFilter());
   app.enableCors({

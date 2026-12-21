@@ -175,3 +175,64 @@ export class RateLimiter {
  */
 export const LOGIN_ACCOUNT_RULE: RateLimitRule = { windowMs: 5 * 60_000, max: 8 };
 export const LOGIN_IP_RULE: RateLimitRule = { windowMs: 5 * 60_000, max: 40 };
+
+
+/**
+ * 多实例分布式滑动窗口限流器（基于 Redis Lua 原子计数）。
+ * 当未启用 Redis 时自动回退到进程内 `RateLimiter`，保持调用侧零分支。
+ */
+export interface RedisEvalLike {
+  eval(script: string, numkeys: number, ...args: Array<string | number>): Promise<unknown>;
+}
+
+const REDIS_SLIDING_WINDOW_LUA = `
+local key = KEYS[1]
+local now = tonumber(ARGV[1])
+local window_ms = tonumber(ARGV[2])
+local max_req = tonumber(ARGV[3])
+local cur_slot = math.floor(now / window_ms)
+local prev_slot = cur_slot - 1
+local cur_key = key .. ":" .. tostring(cur_slot)
+local prev_key = key .. ":" .. tostring(prev_slot)
+local cur_cnt = tonumber(redis.call("GET", cur_key) or "0")
+local prev_cnt = tonumber(redis.call("GET", prev_key) or "0")
+local elapsed = now - (cur_slot * window_ms)
+local weight = math.max(0, 1 - (elapsed / window_ms))
+local effective = cur_cnt + (prev_cnt * weight)
+if effective >= max_req then
+  return 1
+end
+local next_cnt = redis.call("INCR", cur_key)
+if next_cnt == 1 then
+  redis.call("PEXPIRE", cur_key, window_ms * 2 + 1000)
+end
+return 0
+`;
+
+export class RedisSlidingWindowLimiter {
+  private readonly fallback: RateLimiter;
+
+  constructor(
+    private readonly redisClient: RedisEvalLike | null,
+    private readonly prefix = 'cp:rl',
+    fallback = new RateLimiter(),
+  ) {
+    this.fallback = fallback;
+  }
+
+  async hit(key: string, rule: RateLimitRule): Promise<boolean> {
+    if (!this.redisClient) {
+      return this.fallback.hit(key, rule);
+    }
+    const windowMs = Math.max(1, rule.windowMs);
+    const blocked = await this.redisClient.eval(
+      REDIS_SLIDING_WINDOW_LUA,
+      1,
+      `${this.prefix}:${key}`,
+      Date.now(),
+      windowMs,
+      rule.max,
+    );
+    return Number(blocked) === 1;
+  }
+}

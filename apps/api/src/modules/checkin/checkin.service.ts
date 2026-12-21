@@ -12,6 +12,7 @@ import type { AuthContext, CheckinPolicy } from '@classplus/shared';
 import type { CheckinStatus } from '@classplus/db';
 import { RealtimePublisher } from '../realtime/realtime.publisher';
 import { PrismaService } from '../../prisma/prisma.service';
+import { QUERY_LIMITS } from '../../common/query-limits';
 import { resolvePersonalCode } from './checkin.personal-code';
 import { directionLabel } from './checkin.mask';
 import { randomToken } from '../../common/crypto';
@@ -1347,6 +1348,7 @@ export class CheckinService {
     this.activities.assertOfficer(activity.classCode, ctx);
 
     const rows = await this.prisma.checkinRecord.findMany({
+      take: QUERY_LIMITS.MAX_CHECKIN_RECORDS,
       where: {
         activityId: activity.id,
         // 补签申请与代签共用 method='manual'（schema 冻结，没有独立的申请标记列）：
@@ -1916,6 +1918,7 @@ export class CheckinService {
     }
 
     const activities = await this.prisma.activity.findMany({
+      take: QUERY_LIMITS.MAX_ACTIVITIES,
       where,
       orderBy: [{ startAt: 'asc' }, { id: 'asc' }],
     });
@@ -1938,6 +1941,7 @@ export class CheckinService {
 
     // 一次取回我在这批活动里的全部记录（唯一约束保证每人每方向至多一条）
     const records = await this.prisma.checkinRecord.findMany({
+      take: QUERY_LIMITS.MAX_CHECKIN_RECORDS,
       where: { activityId: { in: mine.map((activity) => activity.id) }, personSno: ctx.user.sno },
     });
     /*
@@ -1946,6 +1950,7 @@ export class CheckinService {
       新数据按 activityId 精确判。
     */
     const myLeaves = await this.prisma.leaveRequest.findMany({
+      take: QUERY_LIMITS.MAX_LEAVE_REQUESTS,
       where: {
         personSno: ctx.user.sno,
         status: 'approved',

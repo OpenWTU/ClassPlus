@@ -263,7 +263,7 @@ export function ScorePage() {
         <InlineNotice tone="danger">{errorMessage(me.error, '积分加载失败')}</InlineNotice>
       ) : null}
 
-      <div className="grid gap-4 lg:grid-cols-[1.55fr_1fr]">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)] [&>*]:min-w-0">
         <SectionBlock
           title="积分走势"
           description="按日期累计变化（不含作废分录）"

@@ -1,4 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { DistributedLockService } from '../../common/distributed-lock';
 import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../../prisma/prisma.service';
 import { normalizeCheckinPolicy } from '../activity/activity.policy';
@@ -80,16 +81,26 @@ export class CheckinReminderService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly push: PushService,
+    @Optional() private readonly locks?: DistributedLockService,
   ) {}
 
   @Cron('* * * * *', { timeZone: 'Asia/Shanghai', name: 'checkin-reminder' })
   async sweep(): Promise<void> {
     if (this.running) return;
     this.running = true;
+    const run = async () => {
+      try {
+        await this.tick(new Date());
+      } catch (err) {
+        this.log.warn(`签到/签退提醒扫描失败: ${(err as Error).message}`);
+      }
+    };
     try {
-      await this.tick(new Date());
-    } catch (err) {
-      this.log.warn(`签到/签退提醒扫描失败: ${(err as Error).message}`);
+      if (this.locks) {
+        await this.locks.runExclusive('cron:checkin-reminder', 50_000, run);
+      } else {
+        await run();
+      }
     } finally {
       this.running = false;
     }

@@ -12,55 +12,27 @@ import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
+import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
+import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
 import androidx.glance.layout.fillMaxSize
+import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.padding
 
 /**
- * 签到卡（2×2）—— 「此刻要不要动手」。
+ * 2×2 焦点签到小组件（Bento 视觉重构版）。
  *
- * ## 这是一个按钮，不是一张卡
+ * 三段式高辨识布局：
+ * 1. 顶部：状态语义胶囊（进行中 / 迟到 / 已完成 / 待机）+ 状态指示点；
+ * 2. 中部：超大号焦点指标（倒计时分钟数或下场时刻）+ 单行精简说明；
+ * 3. 底部：高对比度圆角 CTA 药丸（点击直达对应签到页）。
  *
- * ```
- *   action（满幅主色）        done（浅容器）         idle（纯裸底）
- * ┌────────────────┐      ┌────────────────┐    ┌────────────────┐
- * │     12  分     │      │    21:25       │    │    14:30       │
- * │   12:35 截止    │      │    待签退       │    │    开签        │
- * │                │      │                │    │                │
- * │ ┌────────────┐ │      │ ┌────────────┐ │    │ ┌────────────┐ │
- * │ │    签到     │ │      │ │    查看     │ │    │ │    查看     │ │
- * │ └────────────┘ │      │ └────────────┘ │    │ └────────────┘ │
- * └────────────────┘      └────────────────┘    └────────────────┘
- * ```
- *
- * 三态**几何完全相同**，只有配色分档。形状不变意味着用户不需要重新
- * 认位置 —— 变的是"这块区域有没有颜色"，而余光最先捕捉的就是这个。
- *
- * ## 为什么满幅主色
- *
- * 上一版把「行动」做成 86×20dp 的浅蓝胶囊（`primaryContainer`，
- * 饱和度 6%），在 110dp 见方里只占 14% 面积。它在桌面壁纸上和一块
- * 白底没有区别 —— 不是「不够醒目」，是**根本没在喊**。
- *
- * 现在 `primary` 铺满整卡：面积 ×7，饱和度 6% → 100%。
- *
- * ## 只用 7 个字段
- *
- * `focusValue / focusUnit / smallNote / actionLabel / smallTone /
- * actionLink` + 深链。其余一律不渲染：
- *
- * | 砍掉 | 理由 |
- * |---|---|
- * | `status` 胶囊 | 与 `actionLabel` 重复，且胶囊在 84dp 里要 56dp |
- * | `focusLabel`（「还剩」） | 第三段冗余，数值本身带语境 |
- * | `title / detail / period / timeText` | 84dp 装不下，且不改变「要不要动」的答案 |
- * | `progress / barVisible` | 画的是「课进度」，用户问的是「还有多久动手」，两个量不相关 |
- * | `smallMeta / contextText` | 与 `smallNote` 三重重复 |
- * | `dayLines` | 2×2 不是课表 |
+ * Receiver 类名 `CheckinSmallGlanceReceiver` 保持稳定，确保桌面已有实例无缝升级。
  */
 class CheckinSmallGlanceWidget : GlanceAppWidget() {
 
@@ -68,7 +40,7 @@ class CheckinSmallGlanceWidget : GlanceAppWidget() {
         val snapshot = WidgetData.read(context)
         provideContent {
             GlanceTheme(colors = widgetColorProviders) {
-                SmallCard(context, snapshot)
+                SmallBentoCard(context, snapshot)
             }
         }
     }
@@ -83,74 +55,83 @@ class CheckinSmallGlanceWidget : GlanceAppWidget() {
     }
 }
 
-/**
- * 竖直预算（140dp 卡，上下各 12dp → 可用 116dp）：
- *
- * ```
- * R1  WidgetMetric    30sp/Bold + 12sp/Medium    34dp
- *     VSpace(5)                                  5dp
- * R2  WidgetCaption   10sp                      14dp
- *     Spacer(defaultWeight)       ← 吸收 19dp（110dp 卡时压到 12dp）
- * R3  WidgetCta       44dp / 13sp/Bold          44dp
- * ```
- *
- * 110dp 的最坏情况**不需要第二套布局**：R1 恒 30sp、R3 恒 44dp，
- * 中间那条 `defaultWeight` 自己收缩，仍然成立。
- */
 @Composable
-private fun SmallCard(context: Context, snapshot: WidgetData.Snapshot?) {
+private fun SmallBentoCard(context: Context, snapshot: WidgetData.Snapshot?) {
     val tone = toneOf(snapshot?.smallTone)
     val roles = toneRoles(tone)
+    val badgeLabel = when (tone) {
+        Tone.Action -> "进行中"
+        Tone.Late -> "迟到段"
+        Tone.Done -> "已完成"
+        Tone.Idle -> "ClassPlus"
+    }
+    val link = snapshot?.actionLink ?: "/checkin"
+
     Box(
         modifier = GlanceModifier
             .fillMaxSize()
+            .cornerRadius(22.dp)
             .background(roles.surface)
-            /*
-              整卡一个点击目标：≥110dp 见方，远超 48dp 触控下限。
-              所以卡内不需要第二个按钮 —— 下面那块 CTA 只作视觉收口。
-            */
-            .clickable(CheckinSmallGlanceWidget.open(snapshot?.actionLink ?: "/checkin")),
+            .clickable(CheckinSmallGlanceWidget.open(link)),
     ) {
         Column(
             modifier = GlanceModifier
                 .fillMaxSize()
                 .padding(horizontal = 14.dp, vertical = 12.dp),
         ) {
+            // 顶部：语义胶囊 + 右侧状态点
+            Row(
+                modifier = GlanceModifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                StatusPill(
+                    text = badgeLabel,
+                    bg = roles.pillBg,
+                    fg = roles.pillFg,
+                    fontSizeSp = 9,
+                )
+                Spacer(GlanceModifier.defaultWeight())
+                StatusDot(color = roles.dot, sizeDp = 7)
+            }
+
+            Spacer(GlanceModifier.defaultWeight())
+
+            // 中部：大号核心数值 + 简短语境
             WidgetMetric(
                 value = snapshot?.focusValue.orEmpty().ifBlank {
                     context.getString(R.string.widget_status_placeholder)
                 },
                 unit = snapshot?.focusUnit.orEmpty(),
                 color = roles.on,
+                size = 30,
             )
 
-            VSpace(5)
+            VSpace(4)
 
             WidgetCaption(
                 text = snapshot?.smallNote.orEmpty().ifBlank {
                     context.getString(R.string.widget_small_note_placeholder)
                 },
                 color = roles.muted,
+                size = 11,
             )
 
             Spacer(GlanceModifier.defaultWeight())
 
+            // 底部：圆角高对比度 CTA 药丸
             WidgetCta(
                 label = snapshot?.actionLabel.orEmpty().ifBlank {
                     context.getString(R.string.widget_small_action_placeholder)
                 },
                 roles = roles,
-                onClickLink = snapshot?.actionLink ?: "/checkin",
+                onClickLink = link,
             )
         }
     }
 }
 
 /**
- * 接收器。
- *
- * ⚠️ receiver 类名决定组件身份：改名等于换组件，桌面上的旧实例会失效。
- * 这个类名从现在起固定，不要再改。
+ * 2×2 小组件接收器（类名固定，不可改名）。
  */
 class CheckinSmallGlanceReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = CheckinSmallGlanceWidget()

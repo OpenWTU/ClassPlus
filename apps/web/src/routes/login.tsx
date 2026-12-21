@@ -94,7 +94,7 @@ export function LoginPage() {
   };
 
   return (
-    <div className="grid min-h-screen bg-bg lg:grid-cols-[1.05fr_1fr]">
+    <div className="grid min-h-screen grid-cols-1 bg-bg lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] [&>*]:min-w-0">
       {/* 品牌侧 */}
       {/* 品牌侧固定用深学院蓝（不随主题翻转），保证白字对比度 ≥ WCAG AA */}
       <aside className="relative hidden flex-col justify-between overflow-hidden bg-[hsl(221_83%_36%)] p-10 text-white lg:flex">

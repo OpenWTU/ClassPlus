@@ -112,7 +112,7 @@ export function ArchivePage() {
     onError: (err) => toast.error(errorMessage(err)),
   });
 
-  const allItems = statusQ.data?.items ?? [];
+  const allItems = useMemo(() => statusQ.data?.items ?? [], [statusQ.data?.items]);
   const filteredItems = useMemo(() => {
     if (statusFilter === 'all') return allItems;
     return allItems.filter((item) =>

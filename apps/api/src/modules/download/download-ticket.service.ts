@@ -1,5 +1,6 @@
-import { Injectable, Logger, NotFoundException, type OnModuleDestroy } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, Optional, type OnModuleDestroy } from '@nestjs/common';
 import { randomToken } from '../../common/crypto';
+import { RedisService } from '../../common/redis.service';
 
 /**
  * 一次性下载票据。
@@ -53,7 +54,7 @@ export class DownloadTicketService implements OnModuleDestroy {
   private readonly tickets = new Map<string, Ticket>();
   private timer: NodeJS.Timeout | null = null;
 
-  constructor() {
+  constructor(@Optional() private readonly redis?: RedisService) {
     // 每 30 秒扫一次过期票据。unref 让它不阻止进程退出。
     this.timer = setInterval(() => this.sweep(), 30_000);
     this.timer.unref?.();
@@ -70,6 +71,15 @@ export class DownloadTicketService implements OnModuleDestroy {
     const token = randomToken(24);
     const expiresAt = Date.now() + TTL_MS;
     this.tickets.set(token, { body, name, mime, expiresAt, hits: 0 });
+    if (this.redis?.enabled) {
+      const payload = JSON.stringify({
+        body: body.toString('base64'),
+        name,
+        mime,
+        expiresAt,
+      });
+      void this.redis.setEx(`cp:dl:ticket:${token}`, Math.ceil(TTL_MS / 1000), payload);
+    }
     return { token, expiresAt };
   }
 
@@ -83,6 +93,47 @@ export class DownloadTicketService implements OnModuleDestroy {
     }
     hit.hits += 1;
     return hit;
+  }
+
+  /** 多实例兼容取票据：优先命中本机内存，未命中且启用 Redis 时跨节点回查（一次性消费） */
+  async takeAsync(token: string): Promise<Ticket> {
+    const local = this.tickets.get(token);
+    if (local) {
+      // 本机取走即销毁；同时清掉 Redis 副本，防其它节点/重放再次取用
+      this.tickets.delete(token);
+      if (this.redis?.enabled) void this.redis.del(`cp:dl:ticket:${token}`);
+      if (local.expiresAt < Date.now()) {
+        throw new NotFoundException({ code: 'ticket_expired', message: '下载链接已过期，请重新导出' });
+      }
+      local.hits += 1;
+      return local;
+    }
+
+    if (this.redis?.enabled) {
+      // 原子 GET+DEL：一个票据在多实例间只能被取走一次
+      const raw = await this.redis.takeOnce(`cp:dl:ticket:${token}`);
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw) as { body: string; name: string; mime: string; expiresAt: number };
+          if (parsed.expiresAt < Date.now()) {
+            await this.redis.del(`cp:dl:ticket:${token}`);
+            throw new NotFoundException({ code: 'ticket_expired', message: '下载链接已过期，请重新导出' });
+          }
+          return {
+            body: Buffer.from(parsed.body, 'base64'),
+            name: parsed.name,
+            mime: parsed.mime,
+            expiresAt: parsed.expiresAt,
+            hits: 1,
+          };
+        } catch (err) {
+          if (err instanceof NotFoundException) throw err;
+          this.log.warn(`解析 Redis 下载票据失败: ${(err as Error).message}`);
+        }
+      }
+    }
+
+    throw new NotFoundException({ code: 'ticket_not_found', message: '下载链接已失效，请重新导出' });
   }
 
   onModuleDestroy(): void {

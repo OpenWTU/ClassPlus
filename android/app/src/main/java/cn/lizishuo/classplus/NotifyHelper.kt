@@ -393,9 +393,40 @@ object NotifyHelper {
             return
         }
 
+        // API 26-35 优雅降级：同时渲染原生水平进度条与 BigTextStyle，不丢失签到倒计时进度
+        if (wantsProgress) {
+            builder.setProgress(100, spec.progress!!.coerceIn(0, 100), false)
+        }
         if (!spec.bigText.isNullOrBlank()) {
             builder.setStyle(Notification.BigTextStyle().bigText(spec.bigText))
         }
+    }
+
+    /** 将 `LiveUpdateEngine` 计算出的渲染模型直接投递为实时更新通知 */
+    fun deliverLiveUpdate(
+        context: Context,
+        model: LiveUpdateRenderModel,
+        onlyAlertOnce: Boolean = true,
+    ): Boolean {
+        ensureChannels(context)
+        return deliver(
+            context,
+            NotificationSpec(
+                id = ID_CHECKIN_LIVE,
+                channel = CHANNEL_LIVE,
+                title = model.title,
+                text = model.text,
+                bigText = model.bigText,
+                link = model.actions.firstOrNull()?.link ?: "/checkin",
+                ongoing = model.requestPromoted,
+                onlyAlertOnce = onlyAlertOnce,
+                shortCriticalText = model.shortCriticalText,
+                requestPromoted = model.requestPromoted,
+                progress = model.progress,
+                progressSegments = model.segments,
+                actions = model.actions,
+            ),
+        )
     }
 
     private fun smallIconFor(channel: String): Int = when (channel) {

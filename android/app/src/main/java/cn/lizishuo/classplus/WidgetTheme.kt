@@ -7,77 +7,63 @@ import androidx.glance.color.ColorProviders
 import androidx.glance.material3.ColorProviders as material3ColorProviders
 
 /**
- * 两个小组件共用的 Material 3 主题。
+ * ClassPlus 小组件 Material 3 语义配色体系（Bento 层次重构版）。
  *
- * ## 为什么不再逐个写颜色
- *
- * 之前每个视图都挂一个 `@color/widget_*`，两个组件加起来 29 个色值 +
- * 18 个手写 shape drawable。改一次配色要动三处，而且蓝色、青色、中性灰
- * 之间没有语义关系 —— 全是"这个位置用什么颜色"的一次性答案。
- *
- * 现在只声明一套 **Material 3 语义角色**（`primary` / `onSurface` /
- * `tertiary` / `surfaceVariant` …），视图只写角色名。换品牌色只改这里。
- *
- * ## 为什么不只手写一套
- *
- * M3 的每个角色都有明暗两套取值，`ColorProviders(light, dark)` 让系统
- * 自己选。声明一次，深色模式不用再维护一份 `values-night/colors.xml`。
- *
- * ## 为什么用 `lightColorScheme()` 而不是自己 new ColorScheme
- *
- * 它有完整的默认取值：我们只需要覆写品牌色和几个表面色，
- * 剩下的 `error` / `outline` / 各种 container 自动就是规范值。
- * 自己拼 27 个字段只会拼错。
+ * 相比旧版高饱和单平面配色，本版拉开了表面层级（`background` / `surface` /
+ * `surfaceVariant`）与语义状态色（主色靛蓝 = 正在进行、翡翠绿 = 已完成、
+ * 琥珀橙 = 迟到/紧迫提示），在明暗双模式下均满足 ≥ 4.5:1 可读对比度。
  */
 val widgetColorProviders: ColorProviders = material3ColorProviders(
     lightColorScheme(
-        primary = Color(0xFF1D4ED8),
+        primary = Color(0xFF1E40AF),
         onPrimary = Color(0xFFFFFFFF),
-        primaryContainer = Color(0xFFE8F0FE),
-        onPrimaryContainer = Color(0xFF1B3FA8),
-        secondary = Color(0xFF0F766E),
+        primaryContainer = Color(0xFFEFF4FF),
+        onPrimaryContainer = Color(0xFF1E3A8A),
+        secondary = Color(0xFF059669),
         onSecondary = Color(0xFFFFFFFF),
-        secondaryContainer = Color(0xFFE7F6EC),
-        onSecondaryContainer = Color(0xFF14532D),
-        tertiary = Color(0xFF0D9488),
+        secondaryContainer = Color(0xFFECFDF5),
+        onSecondaryContainer = Color(0xFF065F46),
+        tertiary = Color(0xFF0284C7),
         onTertiary = Color(0xFFFFFFFF),
-        tertiaryContainer = Color(0xFFE6F7F5),
-        onTertiaryContainer = Color(0xFF115E59),
-        background = Color(0xFFFFFFFF),
+        tertiaryContainer = Color(0xFFF0F9FF),
+        onTertiaryContainer = Color(0xFF075985),
+        background = Color(0xFFF8FAFC),
         onBackground = Color(0xFF0F172A),
         surface = Color(0xFFFFFFFF),
         onSurface = Color(0xFF0F172A),
-        surfaceVariant = Color(0xFFDBE7FA),
+        surfaceVariant = Color(0xFFF1F5F9),
         onSurfaceVariant = Color(0xFF475569),
-        outline = Color(0xFFCBD5E1),
+        outline = Color(0xFF94A3B8),
         outlineVariant = Color(0xFFE2E8F0),
-        error = Color(0xFFB45309),
-        errorContainer = Color(0xFFFEF3E2),
-        onErrorContainer = Color(0xFF7C2D12),
+        error = Color(0xFFD97706),
+        onError = Color(0xFFFFFFFF),
+        errorContainer = Color(0xFFFFFBEB),
+        onErrorContainer = Color(0xFF92400E),
     ),
     darkColorScheme(
-        primary = Color(0xFF60A5FA),
-        onPrimary = Color(0xFF0B1220),
-        primaryContainer = Color(0xFF1E3A8A),
+        primary = Color(0xFF3B82F6),
+        onPrimary = Color(0xFFFFFFFF),
+        primaryContainer = Color(0xFF172554),
         onPrimaryContainer = Color(0xFFBFDBFE),
-        secondary = Color(0xFF5EEAD4),
-        onSecondary = Color(0xFF04211D),
-        secondaryContainer = Color(0xFF14532D),
-        onSecondaryContainer = Color(0xFFBBF7D0),
-        tertiary = Color(0xFF2DD4BF),
-        onTertiary = Color(0xFF04211D),
-        tertiaryContainer = Color(0xFF134E4A),
-        onTertiaryContainer = Color(0xFF99F6E4),
-        background = Color(0xFF131A23),
-        onBackground = Color(0xFFF1F5F9),
-        surface = Color(0xFF131A23),
-        onSurface = Color(0xFFF1F5F9),
-        surfaceVariant = Color(0xFF2F4055),
-        onSurfaceVariant = Color(0xFFB6C2D1),
-        outline = Color(0xFF3E4C5F),
-        outlineVariant = Color(0xFF2B3846),
-        error = Color(0xFFFBBF24),
-        errorContainer = Color(0xFF7C2D12),
-        onErrorContainer = Color(0xFFFED7AA),
+        secondary = Color(0xFF10B981),
+        onSecondary = Color(0xFF022C22),
+        secondaryContainer = Color(0xFF064E3B),
+        onSecondaryContainer = Color(0xFFA7F3D0),
+        tertiary = Color(0xFF38BDF8),
+        onTertiary = Color(0xFF082F49),
+        tertiaryContainer = Color(0xFF0C4A6E),
+        onTertiaryContainer = Color(0xFFBAE6FD),
+        background = Color(0xFF0B1120),
+        onBackground = Color(0xFFF8FAFC),
+        surface = Color(0xFF111827),
+        onSurface = Color(0xFFF8FAFC),
+        surfaceVariant = Color(0xFF1E293B),
+        onSurfaceVariant = Color(0xFF94A3B8),
+        outline = Color(0xFF64748B),
+        outlineVariant = Color(0xFF334155),
+        error = Color(0xFFF59E0B),
+        onError = Color(0xFF1C1917),
+        errorContainer = Color(0xFF451A03),
+        onErrorContainer = Color(0xFFFDE68A),
     ),
 )

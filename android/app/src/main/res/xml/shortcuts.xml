@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="shortcut_checkin"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher_round"
+        android:shortcutShortLabel="@string/shortcut_checkin_short"
+        android:shortcutLongLabel="@string/shortcut_checkin_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="classplus://open?path=/checkin"
+            android:targetPackage="cn.lizishuo.classplus"
+            android:targetClass="cn.lizishuo.classplus.MainActivity" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="shortcut_timetable"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher_round"
+        android:shortcutShortLabel="@string/shortcut_timetable_short"
+        android:shortcutLongLabel="@string/shortcut_timetable_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="classplus://open?path=/timetable"
+            android:targetPackage="cn.lizishuo.classplus"
+            android:targetClass="cn.lizishuo.classplus.MainActivity" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="shortcut_notices"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher_round"
+        android:shortcutShortLabel="@string/shortcut_notices_short"
+        android:shortcutLongLabel="@string/shortcut_notices_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="classplus://open?path=/notices"
+            android:targetPackage="cn.lizishuo.classplus"
+            android:targetClass="cn.lizishuo.classplus.MainActivity" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="shortcut_todos"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher_round"
+        android:shortcutShortLabel="@string/shortcut_todos_short"
+        android:shortcutLongLabel="@string/shortcut_todos_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="classplus://open?path=/todos"
+            android:targetPackage="cn.lizishuo.classplus"
+            android:targetClass="cn.lizishuo.classplus.MainActivity" />
+    </shortcut>
+</shortcuts>

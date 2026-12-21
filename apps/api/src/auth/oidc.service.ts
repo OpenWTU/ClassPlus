@@ -1,6 +1,7 @@
-import { Injectable, Logger, BadRequestException, ForbiddenException, ServiceUnavailableException } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException, ForbiddenException, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { createHash, randomBytes } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import { RedisService } from '../common/redis.service';
 
 /**
  * Casdoor OIDC 客户端（授权码 + PKCE）。
@@ -31,6 +32,8 @@ const OIDC_HTTP_TIMEOUT_MS = 5000;
 export class OidcService {
   private readonly logger = new Logger('CasdoorOIDC');
   private readonly flows = new Map<string, PendingFlow>();
+
+  constructor(@Optional() private readonly redis?: RedisService) {}
 
   private get issuer(): string {
     return (process.env.CASDOOR_ISSUER ?? '').replace(/\/+$/, '');
@@ -79,7 +82,11 @@ export class OidcService {
     const verifier = randomBytes(32).toString('base64url');
     const challenge = createHash('sha256').update(verifier).digest('base64url');
 
-    this.flows.set(state, { verifier, nonce, createdAt: Date.now(), returnTo });
+    const flow: PendingFlow = { verifier, nonce, createdAt: Date.now(), returnTo };
+    this.flows.set(state, flow);
+    if (this.redis?.enabled) {
+      void this.redis.setEx(`cp:oidc:flow:${state}`, Math.ceil(FLOW_TTL_MS / 1000), JSON.stringify(flow));
+    }
 
     const q = new URLSearchParams({
       client_id: this.clientId,
@@ -102,9 +109,22 @@ export class OidcService {
   /** 用 code 换 token，再用 access_token 查 userinfo。返回 Casdoor 身份。 */
   async exchange(code: string, state: string): Promise<{ subject: string; username: string; displayName: string; email?: string; returnTo: string }> {
     this.gc();
-    const flow = this.flows.get(state);
+    let flow = this.flows.get(state);
+    if (flow) {
+      this.flows.delete(state); // 一次性
+      if (this.redis?.enabled) void this.redis.del(`cp:oidc:flow:${state}`);
+    } else if (this.redis?.enabled) {
+      const raw = await this.redis.get(`cp:oidc:flow:${state}`);
+      if (raw) {
+        await this.redis.del(`cp:oidc:flow:${state}`);
+        try {
+          flow = JSON.parse(raw) as PendingFlow;
+        } catch {
+          flow = undefined;
+        }
+      }
+    }
     if (!flow) throw new BadRequestException({ code: 'bad_state', message: '登录会话已过期，请重新发起登录' });
-    this.flows.delete(state); // 一次性
 
     const body = new URLSearchParams({
       grant_type: 'authorization_code',

@@ -204,7 +204,7 @@ export function LiveScreen({ activityId }: LiveScreenProps) {
         }}
       >
         {/* 主体：左 60% 二维码 / 右 40% 数据 */}
-        <main className="grid min-h-0 flex-1 gap-[2vw] px-[3vw] py-[2.4vh] md:grid-cols-[3fr_2fr]">
+        <main className="grid min-h-0 flex-1 grid-cols-1 gap-[2vw] px-[3vw] py-[2.4vh] md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] [&>*]:min-w-0">
           <section className="flex min-h-0 items-center justify-center">
             <QrStage
               payload={payload}

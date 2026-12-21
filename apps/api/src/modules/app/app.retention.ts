@@ -1,4 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { DistributedLockService } from '../../common/distributed-lock';
 import { Cron } from '@nestjs/schedule';
 import { AppService } from './app.service';
 
@@ -21,16 +22,26 @@ import { AppService } from './app.service';
 export class AppLogRetention {
   private readonly log = new Logger(AppLogRetention.name);
 
-  constructor(private readonly app: AppService) {}
+  constructor(
+    private readonly app: AppService,
+    @Optional() private readonly locks?: DistributedLockService,
+  ) {}
 
   @Cron('30 4 * * *', { timeZone: 'Asia/Shanghai' })
   async prune(): Promise<void> {
-    try {
-      const removed = await this.app.pruneLogs(14);
-      if (removed > 0) this.log.log(`清理 ${removed} 条过期 App 日志`);
-    } catch (err) {
-      // 清理失败不该影响任何业务，只记日志
-      this.log.warn(`清理 App 日志失败：${(err as Error).message}`);
+    const run = async () => {
+      try {
+        const removed = await this.app.pruneLogs(14);
+        if (removed > 0) this.log.log(`清理 ${removed} 条过期 App 日志`);
+      } catch (err) {
+        // 清理失败不该影响任何业务，只记日志
+        this.log.warn(`清理 App 日志失败：${(err as Error).message}`);
+      }
+    };
+    if (this.locks) {
+      await this.locks.runExclusive('cron:app-log-prune', 300_000, run);
+    } else {
+      await run();
     }
   }
 }

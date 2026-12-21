@@ -116,13 +116,10 @@ android {
         }
         release {
             if (keystoreProps['storeFile']) signingConfig signingConfigs.release
-            /*
-             * 不开混淆：主体是 WebView + JS 桥，
-             * `@JavascriptInterface` 的方法名被混淆后网页就调不到了。
-             * 真要混淆必须逐条 keep 那 28 个方法 —— 收益远小于风险。
-             */
-            minifyEnabled false
-            shrinkResources false
+            // 开启 R8 代码混淆与无用资源压缩；@JavascriptInterface / Glance 等保留规则见 proguard-rules.pro
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
 
@@ -162,4 +159,6 @@ dependencies {
       所以用不了 `lightColorScheme()`。显式声明一次把它拉进编译期。
     */
     implementation 'androidx.compose.material3:material3:1.0.0'
+    // JVM 单元测试（不依赖 Android 真机/模拟器）
+    testImplementation 'junit:junit:4.13.2'
 }

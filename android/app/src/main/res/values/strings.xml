@@ -52,4 +52,15 @@
     <string name="widget_large_description">今日课程与签到安排</string>
     <string name="widget_day_empty">今天没有课程安排</string>
     <string name="widget_day_tail_empty">今天没有签到安排</string>
+
+    <!-- 桌面长按快捷方式与系统快捷磁贴 -->
+    <string name="shortcut_checkin_short">签到</string>
+    <string name="shortcut_checkin_long">立即签到</string>
+    <string name="shortcut_timetable_short">课表</string>
+    <string name="shortcut_timetable_long">今日课表</string>
+    <string name="shortcut_notices_short">通知</string>
+    <string name="shortcut_notices_long">班级通知</string>
+    <string name="shortcut_todos_short">待办</string>
+    <string name="shortcut_todos_long">待办清单</string>
+    <string name="tile_checkin_label">ClassPlus 签到</string>
 </resources>

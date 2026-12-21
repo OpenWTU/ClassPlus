@@ -1,4 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { DistributedLockService } from '../common/distributed-lock';
 import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -30,10 +31,14 @@ import { PrismaService } from '../prisma/prisma.service';
 export class SessionRetention {
   private readonly log = new Logger(SessionRetention.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly locks?: DistributedLockService,
+  ) {}
 
   @Cron('40 4 * * *', { timeZone: 'Asia/Shanghai' })
   async prune(): Promise<void> {
+    const run = async () => {
     try {
       const cutoff = new Date(Date.now() - 7 * 86_400_000);
       const { count } = await this.prisma.session.deleteMany({
@@ -45,6 +50,12 @@ export class SessionRetention {
     } catch (err) {
       // 清理失败不该影响任何业务
       this.log.warn(`清理会话失败：${(err as Error).message}`);
+    }
+    };
+    if (this.locks) {
+      await this.locks.runExclusive('cron:auth-session-prune', 300_000, run);
+    } else {
+      await run();
     }
   }
 

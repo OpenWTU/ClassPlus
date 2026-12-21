@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import type { AuthContext } from '@classplus/shared';
 import { PrismaService } from '../../prisma/prisma.service';
+import { QUERY_LIMITS } from '../../common/query-limits';
 import { ActivityRosterService } from '../activity/roster.service';
 import { ActivityService } from '../activity/activity.service';
 import { RISK_KIND_LABELS, riskKindLabel } from '../checkin/checkin.risk';
@@ -49,6 +50,7 @@ export class OverviewService {
     this.activities.assertOfficer(classCode, ctx);
 
     const activityScope = await this.prisma.activity.findMany({
+      take: QUERY_LIMITS.MAX_ACTIVITIES,
       where: { classCode },
       select: {
         id: true,
@@ -219,6 +221,7 @@ export class OverviewService {
       if (!member || member.status !== 'active') continue;
 
       const activities = await this.prisma.activity.findMany({
+      take: QUERY_LIMITS.MAX_ACTIVITIES,
         where: { classCode, checkinEnabled: true, status: { in: ['open', 'closed'] } },
         select: { id: true, startAt: true, endAt: true },
       });
@@ -230,6 +233,7 @@ export class OverviewService {
 
       total += activities.length;
       const records = await this.prisma.checkinRecord.findMany({
+      take: QUERY_LIMITS.MAX_CHECKIN_RECORDS,
         where: {
           activityId: { in: activityIds },
           personSno: sno,
@@ -267,6 +271,7 @@ export class OverviewService {
         先请假后到场的：已在上面的 approvedSnos 里计为到场，不再重复算假。
       */
       const myLeaves = await this.prisma.leaveRequest.findMany({
+      take: QUERY_LIMITS.MAX_LEAVE_REQUESTS,
         where: {
           personSno: sno,
           classCode,

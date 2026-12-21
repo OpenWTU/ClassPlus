@@ -1,4 +1,5 @@
-import { Injectable, UnauthorizedException, BadRequestException, ForbiddenException, HttpException, HttpStatus } from '@nestjs/common';
+import { Injectable, UnauthorizedException, BadRequestException, ForbiddenException, HttpException, HttpStatus, Optional } from '@nestjs/common';
+import { RedisService } from '../common/redis.service';
 import type { AuthContext, WorkspaceItem, ExternalMemberRole } from '@classplus/shared';
 import { IDENTITY_TO_EXTERNAL, MANAGE_ROLES, PLATFORM_ROLES, normalizeRole, roleRank } from '@classplus/shared';
 import { PrismaService } from '../prisma/prisma.service';
@@ -26,7 +27,14 @@ export class AuthService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly tokens: TokenService,
-  ) {}
+    @Optional() private readonly redis?: RedisService,
+  ) {
+    if (this.redis?.enabled) {
+      void this.redis.subscribe('cp:auth:invalidate', (personId) => {
+        if (personId) this.cache.delete(personId);
+      });
+    }
+  }
 
   async login(
     sno: string,
@@ -697,7 +705,11 @@ export class AuthService {
   }
 
   invalidate(personId: bigint | string) {
-    this.cache.delete(String(personId));
+    const key = String(personId);
+    this.cache.delete(key);
+    if (this.redis?.enabled) {
+      void this.redis.publish('cp:auth:invalidate', key);
+    }
   }
 
   /** 工作区权限判定：返回该工作区角色，非成员返回 null */

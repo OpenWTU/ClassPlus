@@ -2,6 +2,7 @@ import { Suspense, lazy, type ComponentType } from 'react';
 import { Link, Outlet, createRootRoute, createRoute, createRouter } from '@tanstack/react-router';
 import type { RouteComponent } from '@tanstack/react-router';
 import { AppShell } from '@/components/AppShell';
+import { noteRouteVisit } from '@/lib/pwa/register';
 import { RouteErrorBoundary } from '@/components/RouteErrorBoundary';
 import { buttonClass } from '@/components/ui/button';
 
@@ -284,5 +285,5 @@ try {
 }
 
 router.subscribe('onResolved', () => {
-  void import('@/lib/pwa/register').then((m) => m.noteRouteVisit());
+  noteRouteVisit();
 });

@@ -3,6 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import { ScheduleModule } from '@nestjs/schedule';
 import { APP_GUARD } from '@nestjs/core';
 import { PrismaModule } from './prisma/prisma.module';
+import { InfraModule } from './common/infra.module';
 import { AuthModule } from './auth/auth.module';
 import { JwtAuthGuard } from './auth/jwt-auth.guard';
 import { HealthController } from './health.controller';
@@ -29,6 +30,7 @@ import { RealtimeModule } from './modules/realtime/realtime.module';
     // 签到数据每日归档（ArchiveService 的 @Cron）
     ScheduleModule.forRoot(),
     PrismaModule,
+    InfraModule,
     AuthModule,
     IdentityModule,
     ActivityModule,

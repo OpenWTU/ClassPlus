@@ -83,7 +83,7 @@ export function QuickPollPanel({
           sortOrder: i + 1,
         });
       }
-      await api.patch(`/activities/${encodeURIComponent(activityId)}`, { status: 'open' });
+      await api.patch(`/activities/${encodeURIComponent(activityId)}/status`, { status: 'open' });
       toast.success(`快捷投票「${tpl.title}」已发布`, '同学现在可以直接投票并查看实时占比');
       onCreatedPoll?.(activityId);
     } catch (err) {

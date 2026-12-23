@@ -55,7 +55,7 @@ export interface LeaveListResponse {
 export interface CreateLeaveBody {
   /** 按活动请假（当前主路径）：一次最多 20 个未开始的签到活动 */
   activityIds?: string[];
-  /** 班长代请时指定对象；不传就是给自己请 */
+  /** 班委及以上代同学请假时指定对象；不传就是给自己请 */
   snos?: string[];
   /** 兼容旧的时间段请假（不传 activityIds 时使用） */
   startAt?: string;

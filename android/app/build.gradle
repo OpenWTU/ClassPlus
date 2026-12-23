@@ -28,8 +28,8 @@ def appPackage = (project.findProperty('appPackage') ?: 'cn.lizishuo.classplus')
  *   还会被判断为「有新版本」。
  *   1100 同时满足「高于 126」和「以后 1.1.x / 1.2.x 继续单调递增」。
  */
-def appVersionCode = (project.findProperty('appVersionCode') ?: '1402').toString().toInteger()
-def appVersionName = (project.findProperty('appVersionName') ?: '1.4.2').toString()
+def appVersionCode = (project.findProperty('appVersionCode') ?: '1403').toString().toInteger()
+def appVersionName = (project.findProperty('appVersionName') ?: '1.4.3').toString()
 
 /*
  * 对外域名（唯一配置点）：

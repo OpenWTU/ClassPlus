@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { roleRank } from '@classplus/shared';
 import type { AuthContext } from '@classplus/shared';
 import type { LeaveStatus, Prisma } from '@classplus/db';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -19,6 +20,14 @@ import type { LeaveListQuery } from './dto';
  */
 
 const LIVE: LeaveStatus[] = ['pending', 'officer_approved', 'approved'];
+
+/**
+ * 代同学请假时的审批档位：
+ *   none    = 不代审（普通学生自助申请，或班委名单误含本人时的退回）
+ *   officer = 班委代请：直接落成「班委初审已通过」，等班长终审
+ *   leader  = 班长/管理员代请：一次走完两签，直接 approved
+ */
+type ProxyApproval = 'none' | 'officer' | 'leader';
 
 type LeaveRow = {
   id: bigint;
@@ -306,7 +315,10 @@ export class LeaveService {
     }
   }
 
-  /** 落一条请假单；同一人同一活动已有未了结的单子就不重复建 */
+  /**
+   * 落一条请假单；同一人同一活动已有未了结的单子就不重复建。
+   * `proxyApproval` 见 [ProxyApproval]：学生自助/班长代请/班委代请三种落库档位。
+   */
   private async createOne(
     classCode: string,
     personSno: string,
@@ -314,9 +326,18 @@ export class LeaveService {
     activityId: bigint,
     reason: string,
     ctx: AuthContext,
-    autoApprove = false,
+    proxyApproval: ProxyApproval = 'none',
   ): Promise<{ row: ReturnType<typeof mapLeave>; inserted: boolean }> {
     let inserted = false;
+    /**
+     * 班委不能自审自己的假。
+     * 代请名单里若混入本人（直接调接口 / 旧客户端），按普通待审落单，
+     * 交给其他班委或班长处理，不能借批量代请给自己盖「班委初审通过」。
+     */
+    const approval: ProxyApproval =
+      proxyApproval === 'officer' && personSno === ctx.user.sno ? 'none' : proxyApproval;
+    const finalApprove = approval === 'leader';
+    const officerApprove = approval === 'officer' || finalApprove;
     const row = await this.prisma.$transaction(async (tx) => {
       // 同一活动的建单串行化：先查 LIVE 再 create 的两步在并发下会各自漏过对方，
       // 同一人同一活动就会落下两张未了结的请假单。
@@ -327,17 +348,17 @@ export class LeaveService {
       });
       const now = new Date();
       if (existing) {
-        // 班长批量代请承诺「直接准假」：已有一张待审/初审中的单子时不能原样返回，
-        // 否则接口成功、前端提示已准假，库里却还停在 pending。
-        if (!autoApprove || existing.status === 'approved') return existing;
+        // 代请承诺落成对应审批档位：已有一张未了结的单子时不能原样返回，
+        // 否则接口成功、前端提示已提交，库里却还停在 pending。
+        if (approval === 'none' || existing.status === 'approved') return existing;
+        if (approval === 'officer' && existing.status === 'officer_approved') return existing;
         inserted = false;
         return tx.leaveRequest.update({
           where: { id: existing.id },
           data: {
-            status: 'approved',
+            status: finalApprove ? 'approved' : 'officer_approved',
             ...(existing.officerBy ? {} : { officerBy: ctx.user.sno, officerAt: now }),
-            leaderBy: ctx.user.sno,
-            leaderAt: now,
+            ...(finalApprove ? { leaderBy: ctx.user.sno, leaderAt: now } : {}),
           },
         });
       }
@@ -357,12 +378,12 @@ export class LeaveService {
           startAt: activity?.startAt ?? new Date(),
           endAt: activity?.endAt ?? new Date(),
           reason,
-          status: autoApprove ? 'approved' : 'pending',
-          // 批量代请由班长一次走完两签；学生自助仍从待班委初审开始
-          ...(personSno !== ctx.user.sno || autoApprove
+          status: finalApprove ? 'approved' : approval === 'officer' ? 'officer_approved' : 'pending',
+          // 班委代请记录班委初审；班长/管理员代请一次走完两签；学生自助从待班委初审开始
+          ...(personSno !== ctx.user.sno || officerApprove
             ? { officerBy: ctx.user.sno, officerAt: now }
             : {}),
-          ...(autoApprove ? { leaderBy: ctx.user.sno, leaderAt: now } : {}),
+          ...(finalApprove ? { leaderBy: ctx.user.sno, leaderAt: now } : {}),
         },
       });
     });
@@ -386,9 +407,15 @@ export class LeaveService {
     // ---- 班委批量：一次给多个人、多个活动请假 ----
     if (body.snos && body.snos.length > 0) {
       const rank = rankInClass(ctx, classCode);
-      if (rank < 3) {
-        throw new ForbiddenException({ code: 'insufficient_role', message: '只有班委能给同学批量请假' });
+      if (rank < roleRank('class_officer')) {
+        throw new ForbiddenException({
+          code: 'insufficient_role',
+          message: '只有班委及以上能给同学批量请假',
+        });
       }
+      /** 班长/管理员一签到底；班委代请只过初审，仍由班长终审 */
+      const proxyApproval: ProxyApproval =
+        rank >= roleRank('class_admin') ? 'leader' : 'officer';
       const ids = body.activityIds ?? [];
       if (ids.length === 0) {
         throw new BadRequestException({ code: 'no_activity', message: '请选择要请假的活动' });
@@ -407,7 +434,15 @@ export class LeaveService {
       let created = 0;
       for (const target of persons) {
         for (const aid of ids) {
-          const r = await this.createOne(classCode, target.sno, target.name, BigInt(aid), body.reason, ctx, true);
+          const r = await this.createOne(
+            classCode,
+            target.sno,
+            target.name,
+            BigInt(aid),
+            body.reason,
+            ctx,
+            proxyApproval,
+          );
           rows.push(r.row);
           if (r.inserted) created += 1;
         }

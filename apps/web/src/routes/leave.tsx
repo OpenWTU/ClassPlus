@@ -161,9 +161,11 @@ export function LeavePage() {
       <PageHeader
         title="请假"
         description={
-          isOfficer
-            ? '班委初审 → 班长终审两签制；班长可一次走完两签'
-            : '在线提交请假单，实时查看班委初审与班长终审进度'
+          isLeader
+            ? '班委初审 → 班长终审两签制；班长可一次走完两签，也可代同学请假'
+            : isOfficer
+              ? '班委初审 → 班长终审两签制；可代同学批量请假，代请需班长终审'
+              : '在线提交请假单，实时查看班委初审与班长终审进度'
         }
         actions={
           <Button

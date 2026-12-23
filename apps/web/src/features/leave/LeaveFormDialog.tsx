@@ -19,7 +19,7 @@ export interface LeaveFormDialogProps {
   classCode: string | null;
   /**
    * 班委批量请假：传了就替这些学号请，而不是给自己请。
-   * 后端会校验权限（rank ≥ 3），并直接把单据落成「班委已批」。
+   * 后端校验班委及以上权限：班长/管理员代请直接准假，班委代请只落初审、等班长终审。
    */
   snos?: string[];
 }
@@ -58,7 +58,9 @@ interface SubmitVars {
 export function LeaveFormDialog({ open, onOpenChange, classCode, snos }: LeaveFormDialogProps) {
   const toast = useToast();
   const queryClient = useQueryClient();
-  const { canManage } = useAuth();
+  const { canManage, canOfficer, user } = useAuth();
+  /** 班委及以上都可以替同学发起请假；班长/管理员会直接准假，班委代请需班长终审 */
+  const canProxy = canOfficer || canManage;
 
   /** 勾选的活动 id（一次可以请多个未开始的签到） */
   const [pickedIds, setPickedIds] = useState<string[]>([]);
@@ -167,11 +169,14 @@ export function LeaveFormDialog({ open, onOpenChange, classCode, snos }: LeaveFo
         .map((row) => ({ sno: String(row.sno ?? ''), name: String(row.name ?? '') }))
         .filter((row) => row.sno);
     },
-    enabled: open && canManage && Boolean(classCode),
+    enabled: open && canProxy && Boolean(classCode),
     staleTime: 60_000,
   });
 
-  const allPersons = useMemo(() => personsQuery.data ?? [], [personsQuery.data]);
+  const allPersons = useMemo(
+    () => (personsQuery.data ?? []).filter((p) => p.sno !== user?.sno),
+    [personsQuery.data, user?.sno],
+  );
   const filteredPersons = useMemo(() => {
     const q = personSearch.trim().toLowerCase();
     if (!q) return allPersons;
@@ -185,11 +190,12 @@ export function LeaveFormDialog({ open, onOpenChange, classCode, snos }: LeaveFo
     onSuccess: (_result, vars) => {
       void queryClient.invalidateQueries({ queryKey: leaveKeys.prefix });
       if (vars.batch) {
-        // 班长代请在后端直接落成 approved，不走「班委初审 → 班长终审」，
-        // 文案不能再提示等待审批。
+        // 班长/管理员代请直接落成 approved；班委代请落 officer_approved，仍需班长终审。
         toast.success(
           '已提交',
-          `共 ${vars.personCount} 人 × ${vars.activityCount} 节课，班长代请已直接准假`,
+          canManage
+            ? `共 ${vars.personCount} 人 × ${vars.activityCount} 节课，班长代请已直接准假`
+            : `共 ${vars.personCount} 人 × ${vars.activityCount} 节课，班委代请已提交，等待班长终审`,
         );
       } else {
         toast.success('请假已提交', '先由班委初审，再由班长终审');
@@ -233,7 +239,9 @@ export function LeaveFormDialog({ open, onOpenChange, classCode, snos }: LeaveFo
       title={pickedSnos.length ? `为 ${pickedSnos.length} 位同学请假` : '申请请假'}
       description={
         pickedSnos.length
-          ? '班长代请会直接准假并保留留痕，请核对同学与课程'
+          ? canManage
+            ? '班长/管理员代请会直接准假并保留留痕，请核对同学与课程'
+            : '班委代请会在班长终审通过后生效，请核对同学与课程'
           : '提交后进入审批：班委初审 → 班长终审；班长可直接批完两签'
       }
       dismissible={!mutation.isPending}
@@ -249,11 +257,11 @@ export function LeaveFormDialog({ open, onOpenChange, classCode, snos }: LeaveFo
       }
     >
       <div className="space-y-4">
-        {canManage ? (
+        {canProxy ? (
           <Field
             label="请假对象"
             error={errors.persons}
-            hint={`不选就是给自己请；一次最多选择 ${PERSON_MAX} 位同学`}
+            hint={`不选就是给自己请；班委及以上可代同学批量请假，一次最多 ${PERSON_MAX} 位`}
           >
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
@@ -300,7 +308,7 @@ export function LeaveFormDialog({ open, onOpenChange, classCode, snos }: LeaveFo
                 {personsQuery.isLoading ? (
                   <p className="px-2 py-2 text-[12px] text-fg-subtle">正在读取班级花名册…</p>
                 ) : allPersons.length === 0 ? (
-                  <p className="px-2 py-2 text-[12px] text-fg-subtle">没有可选的成员。</p>
+                  <p className="px-2 py-2 text-[12px] text-fg-subtle">没有其他可选的成员。</p>
                 ) : filteredPersons.length === 0 ? (
                   <p className="px-2 py-2 text-[12px] text-fg-subtle">
                     没有匹配「{personSearch.trim()}」的同学。

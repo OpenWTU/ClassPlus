@@ -25,6 +25,8 @@ export interface ScoreLedgerTableProps {
   onVoid?: (entry: ScoreEntry) => void;
   /** 正在作废的那条 id */
   voidingId?: string | null;
+  /** 学号→姓名；班委看全班流水时显示每条分录属于谁 */
+  personNames?: ReadonlyMap<string, string>;
 }
 
 /** 作废行统一置灰 + 删除线（表格与移动卡片共用） */
@@ -47,8 +49,11 @@ export function ScoreLedgerTable({
   canVoid = false,
   onVoid,
   voidingId,
+  personNames,
 }: ScoreLedgerTableProps) {
   const items = data?.items;
+  const classWide = data?.scope === 'class';
+  const personLabel = (sno: string) => personNames?.get(sno) ?? sno;
 
   const columns: Column<ScoreEntry>[] = [
     {
@@ -68,6 +73,7 @@ export function ScoreLedgerTable({
         <div className="min-w-0">
           <p className={cn('break-words', row.voided && VOIDED_CLASS)}>{row.reason}</p>
           <p className="mt-0.5 text-[11px] text-fg-subtle">
+            {classWide ? `${personLabel(row.personSno)} · ` : ''}
             {categoryLabel(row.category)}
             {row.createdBy ? ` · ${row.createdBy}` : ''}
           </p>
@@ -191,6 +197,12 @@ export function ScoreLedgerTable({
                 </span>
               </div>
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-fg-subtle">
+                {classWide ? (
+                  <>
+                    <span>{personLabel(row.personSno)}</span>
+                    <span>·</span>
+                  </>
+                ) : null}
                 <span className="tabular-nums">{formatDateTime(row.createdAt)}</span>
                 <span>·</span>
                 <span>{categoryLabel(row.category)}</span>

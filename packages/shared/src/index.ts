@@ -341,10 +341,13 @@ export const createActivitySchema = z.object({
 });
 export type CreateActivityInput = z.infer<typeof createActivitySchema>;
 
-export const duplicateActivitySchema = z.object({
-  /** 复制活动时是否连同报名组别配置一起复制（不含报名记录），默认 true */
-  copyGroups: z.boolean().optional(),
-});
+export const duplicateActivitySchema = z
+  .object({
+    /** 复制活动时是否连同报名组别配置一起复制（不含报名记录），默认 true */
+    copyGroups: z.boolean().optional(),
+  })
+  // 复制接口允许空请求体（旧版 WebView / 签到详情页复制活动不带 body）
+  .default({});
 export type DuplicateActivityInput = z.infer<typeof duplicateActivitySchema>;
 
 export const updateActivityStatusSchema = z.object({

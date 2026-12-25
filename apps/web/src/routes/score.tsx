@@ -102,7 +102,8 @@ export function ScorePage() {
           classCode: classCode ?? undefined,
           page,
           size: LEDGER_PAGE_SIZE,
-          sno: user?.sno ?? undefined,
+          // 班委可查看全班流水（并在这里作废错录）；学生只允许看自己
+          sno: canOfficer ? undefined : (user?.sno ?? undefined),
         },
       }),
     enabled: Boolean(classCode && user?.sno),
@@ -186,6 +187,11 @@ export function ScorePage() {
     }));
   }, [ranking.data]);
 
+  const personNames = useMemo(
+    () => new Map((persons.data?.items ?? []).map((p) => [p.sno, p.name])),
+    [persons.data],
+  );
+
   const refreshScores = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.score(classCode) });
   }, [queryClient, classCode]);
@@ -252,9 +258,9 @@ export function ScorePage() {
           },
           {
             key: 'entries',
-            label: '积分明细条数',
+            label: canOfficer ? '全班积分明细条数' : '积分明细条数',
             value: ledger.data?.total ?? me.data?.entries.length ?? 0,
-            hint: canOfficer ? '支持单条作废' : '个人历史分录',
+            hint: canOfficer ? '全班流水，支持单条作废' : '个人历史分录',
           },
         ]}
       />
@@ -294,13 +300,17 @@ export function ScorePage() {
 
       <SectionBlock
         title="积分明细"
-        description="作废记录保留并置灰；学生仅查看个人明细"
+        description={
+          canOfficer
+            ? '班委可查看全班流水，支持单条作废；作废记录保留并置灰'
+            : '作废记录保留并置灰；学生仅查看个人明细'
+        }
         actions={
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => void ledger.refetch()}
-            loading={ledger.isFetching}
+            onClick={() => refreshScores()}
+            loading={ledger.isFetching || me.isFetching || ranking.isFetching}
           >
             <RefreshCw className="size-3.5" aria-hidden />
             刷新
@@ -312,13 +322,14 @@ export function ScorePage() {
           data={ledger.data}
           loading={ledger.isLoading}
           error={ledger.error ? errorMessage(ledger.error, '明细加载失败') : null}
-          onRetry={() => void ledger.refetch()}
+          onRetry={() => refreshScores()}
           page={page}
           size={LEDGER_PAGE_SIZE}
           onPageChange={setPage}
           canVoid={canOfficer}
           onVoid={setVoidTarget}
           voidingId={voidEntry.isPending ? (voidTarget?.id ?? null) : null}
+          personNames={personNames}
         />
       </SectionBlock>
 

@@ -113,6 +113,13 @@ export const CATEGORY_LABEL: Record<string, string> = {
   selfstudy: '自习',
   discipline: '纪律',
   other: '其他',
+  /* 旧站/历史结算写入的类别码，前端也要给中文，不能直接露英文 */
+  selfstudy_full: '自习全程',
+  selfstudy_late: '自习迟到',
+  selfstudy_early: '自习早退',
+  leave_exempt: '请假豁免',
+  activity_bonus: '活动加分',
+  manual_delta: '手工调整',
 };
 
 export function categoryLabel(code: string): string {

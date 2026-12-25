@@ -138,6 +138,7 @@ export function CheckinActivityPage() {
     mutationFn: () =>
       api.post<{ id: string; title: string; status: string }>(
         `/activities/${encodeURIComponent(activityId)}/duplicate`,
+        { copyGroups: true },
       ),
     onSuccess: (data) => {
       void queryClient.invalidateQueries({ queryKey: checkinKeys.listPrefix });

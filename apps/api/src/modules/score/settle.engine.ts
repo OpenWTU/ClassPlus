@@ -97,10 +97,17 @@ export function readPolicy(raw: Prisma.JsonValue | null): PolicyView {
     countAbsent: bool(o.countAbsent, true),
     countLate: bool(o.countLate, true),
     countEarly: bool(o.countEarly, true),
-    absentPenalty: int(o.absentPenalty, d.absentPenalty, 0, 100),
+    // 活动 / 自习：不签到、不签退不扣分（历史配置里存着旧扣分值也按 0）
+    absentPenalty:
+      category === 'event' || category === 'selfstudy'
+        ? 0
+        : int(o.absentPenalty, d.absentPenalty, 0, 100),
     // 允许负数：负数即「迟到反而加分」（自习 +1）
     latePenalty: int(o.latePenalty, d.latePenalty, -100, 100),
-    missingOutPenalty: int(o.missingOutPenalty, d.missingOutPenalty, 0, 100),
+    missingOutPenalty:
+      category === 'event' || category === 'selfstudy'
+        ? 0
+        : int(o.missingOutPenalty, d.missingOutPenalty, 0, 100),
   };
 }
 
@@ -179,18 +186,22 @@ export function tagsFrom(facts: TagFacts): Tag[] {
  */
 export function buildPlan(tags: Tag[], policy: PolicyView, meta: MetaView, activityTitle: string): PlanItem[] {
   const items: PlanItem[] = [];
+  /** 活动 / 自习：没签到、没签退一律不扣分（即使调用方传入旧 policy / meta） */
+  const noPenalty = policy.category === 'event' || policy.category === 'selfstudy';
+  const absentPenalty = noPenalty ? 0 : policy.absentPenalty;
+  const missingOutPenalty = noPenalty ? 0 : policy.missingOutPenalty;
 
   for (const t of tags) {
     if (t.status === 'leave') continue;
 
     if (t.status === 'absent') {
-      if (!meta.countAbsent || policy.absentPenalty <= 0) continue;
+      if (!meta.countAbsent || absentPenalty <= 0) continue;
       items.push({
         sno: t.sno,
         name: t.name,
         category: 'absent',
-        delta: -policy.absentPenalty,
-        reason: `「${activityTitle}」缺席 -${policy.absentPenalty}`,
+        delta: -absentPenalty,
+        reason: `「${activityTitle}」缺席 -${absentPenalty}`,
       });
       continue;
     }
@@ -209,8 +220,8 @@ export function buildPlan(tags: Tag[], policy: PolicyView, meta: MetaView, activ
 
     const deductions: { code: string; value: number }[] = [];
     const hadAbnormal = late || early;
-    if (t.missingOut && meta.countEarly && policy.missingOutPenalty > 0) {
-      deductions.push({ code: 'missing_out', value: policy.missingOutPenalty });
+    if (t.missingOut && meta.countEarly && missingOutPenalty > 0) {
+      deductions.push({ code: 'missing_out', value: missingOutPenalty });
     }
 
     let delta = base;

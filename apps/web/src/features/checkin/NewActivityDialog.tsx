@@ -632,10 +632,10 @@ export function NewActivityDialog({
               form.kind !== 'checkin'
                 ? '报名活动不产生签到积分'
                 : form.type === 'selfstudy'
-                  ? '自习默认：签到 +3 · 迟到/早退 +1 · 缺勤不扣'
+                  ? '自习默认：签到 +3 · 迟到/早退 +1 · 不签到/不签退不扣分'
                   : form.type === 'course'
                     ? '课程默认：到场 0 · 迟到/早退 −10 · 缺勤 −20'
-                    : '活动自定义加分；迟到/早退 −10 · 缺勤 −20'
+                    : '活动自定义加分；迟到/早退 −10 · 不签到/不签退不扣分'
             }
             error={errors.eventPoints}
           >

@@ -232,8 +232,8 @@ export const scorePolicySchema = z.object({
  * 各类别的默认计分规则（业务口径 2026-12-05）。
  *
  * - 课程 `course`    ：到场 0 分 · 迟到/早退 −10 · 缺勤 −20
- * - 自习 `selfstudy` ：签到 +3 分 · 迟到/早退 +1 · 缺勤不扣（0）
- * - 活动 `event`     ：签到 +eventPoints（自定义加分）· 迟到/早退 −10 · 缺勤 −20
+ * - 自习 `selfstudy` ：签到 +3 分 · 迟到/早退 +1 · 不签到/不签退不扣（0）
+ * - 活动 `event`     ：签到 +eventPoints（自定义加分）· 迟到/早退 −10 · 不签到/不签退不扣（0）
  *
  * `latePenalty` 语义是「扣多少」，负值表示加分（自习 +1 即 latePenalty=-1，
  * 最终 delta = -latePenalty = +1）。`absentPenalty=0` 表示缺勤不扣分。
@@ -244,8 +244,14 @@ export const scorePolicySchema = z.object({
 export const SCORE_DEFAULTS = {
   course: { eventPoints: 0, latePenalty: 10, absentPenalty: 20, missingOutPenalty: 10 },
   selfstudy: { eventPoints: 3, latePenalty: -1, absentPenalty: 0, missingOutPenalty: 0 },
-  event: { eventPoints: 0, latePenalty: 10, absentPenalty: 20, missingOutPenalty: 10 },
+  event: { eventPoints: 0, latePenalty: 10, absentPenalty: 0, missingOutPenalty: 0 },
 } as const;
+
+/**
+ * 活动 / 自习是鼓励参与性质：没签到（缺勤）或没签退（缺签退）都不扣分。
+ * 即使历史活动的 scorePolicy JSON 里还存着旧扣分值（20/10），读取和结算也一律按 0。
+ */
+export const NO_PENALTY_CATEGORIES: readonly ScoreCategory[] = ['event', 'selfstudy'];
 
 /**
  * 多异常项的减免：一个人同时命中两项扣分（如「迟到 + 缺签退」）时，
@@ -297,9 +303,15 @@ export function resolveScorePolicy(raw: unknown): ResolvedScorePolicy {
     countAbsent: pick(shape.countAbsent, input.countAbsent, true),
     countLate: pick(shape.countLate, input.countLate, true),
     countEarly: pick(shape.countEarly, input.countEarly, true),
-    absentPenalty: amount(shape.absentPenalty, input.absentPenalty, d.absentPenalty),
+    absentPenalty:
+      category === 'event' || category === 'selfstudy'
+        ? 0
+        : amount(shape.absentPenalty, input.absentPenalty, d.absentPenalty),
     latePenalty: amount(shape.latePenalty, input.latePenalty, d.latePenalty),
-    missingOutPenalty: amount(shape.missingOutPenalty, input.missingOutPenalty, d.missingOutPenalty),
+    missingOutPenalty:
+      category === 'event' || category === 'selfstudy'
+        ? 0
+        : amount(shape.missingOutPenalty, input.missingOutPenalty, d.missingOutPenalty),
   };
 }
 

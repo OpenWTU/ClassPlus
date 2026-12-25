@@ -10,6 +10,7 @@ import test from 'node:test';
 import {
   buildPlan,
   isAttendanceScoredActivity,
+  readPolicy,
   tagsFrom,
   type MetaView,
   type PolicyView,
@@ -59,8 +60,17 @@ test('请假的人即使有签到记录（status 已被 collectTags 覆盖为 le
   assert.equal(items.length, 0, 'late/missingOut 标志也不能让请假的人掉分');
 });
 
-test('对照：真正缺勤才会扣分', () => {
-  const items = buildPlan([tag({ sno: 'B', status: 'absent' })], policy, meta, '测试自习');
+test('对照：课程真正缺勤才会扣分（活动/自习不扣）', () => {
+  const coursePolicy: PolicyView = {
+    ...policy,
+    category: 'course',
+    eventPoints: 0,
+    absentPenalty: 20,
+    latePenalty: 10,
+    missingOutPenalty: 10,
+  };
+  const courseMeta: MetaView = { ...meta, category: 'course', eventPoints: 0 };
+  const items = buildPlan([tag({ sno: 'B', status: 'absent' })], coursePolicy, courseMeta, '测试课程');
   assert.equal(items.length, 1);
   assert.equal(items[0].category, 'absent');
   assert.equal(items[0].delta, -20);
@@ -162,7 +172,7 @@ test('迟到关闭、早退开启时，同时迟到早退按早退计分', () =>
 });
 
 
-test('活动类（event）开启签到也参与考勤计分：按 eventPoints 加分、缺勤扣分', () => {
+test('活动类（event）开启签到也参与考勤计分：按 eventPoints 加分、不签到不签退不扣分', () => {
   assert.equal(isAttendanceScoredActivity({ checkinEnabled: true }), true);
   assert.equal(isAttendanceScoredActivity({ checkinEnabled: false }), false);
   const eventPolicy: PolicyView = {
@@ -188,7 +198,46 @@ test('活动类（event）开启签到也参与考勤计分：按 eventPoints �
   assert.equal(present[0].category, 'present');
   assert.equal(present[0].delta, 1);
   const absent = buildPlan([tag({ sno: 'B', status: 'absent' })], eventPolicy, eventMeta, '27元旦');
-  assert.equal(absent.length, 1);
-  assert.equal(absent[0].category, 'absent');
-  assert.equal(absent[0].delta, -20);
+  assert.equal(absent.length, 0, '活动缺席不扣分');
+});
+
+
+test('活动 / 自习：缺勤与缺签退不扣分（旧策略里的 20/10 也不生效）', () => {
+  for (const category of ['event', 'selfstudy'] as const) {
+    const legacyPolicy: PolicyView = {
+      category,
+      eventPoints: category === 'event' ? 1 : 3,
+      countAbsent: true,
+      countLate: true,
+      countEarly: true,
+      absentPenalty: 20,
+      latePenalty: category === 'event' ? 10 : 1,
+      missingOutPenalty: 10,
+    };
+    const legacyMeta: MetaView = {
+      category,
+      eventPoints: legacyPolicy.eventPoints,
+      scoreEnabled: true,
+      countAbsent: true,
+      countLate: true,
+      countEarly: true,
+    };
+    assert.deepEqual(
+      buildPlan([tag({ sno: 'A', status: 'absent' })], legacyPolicy, legacyMeta, '测试'),
+      [],
+      `${category} 缺勤不应产生扣分分录`,
+    );
+    const present = buildPlan(
+      [tag({ sno: 'B', status: 'present', missingOut: true })],
+      legacyPolicy,
+      legacyMeta,
+      '测试',
+    );
+    assert.equal(present.length, 1);
+    assert.equal(present[0].category, 'present');
+    assert.equal(present[0].delta, legacyPolicy.eventPoints);
+    const parsed = readPolicy({ category, absentPenalty: 20, missingOutPenalty: 10, eventPoints: legacyPolicy.eventPoints });
+    assert.equal(parsed.absentPenalty, 0);
+    assert.equal(parsed.missingOutPenalty, 0);
+  }
 });

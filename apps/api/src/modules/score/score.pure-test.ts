@@ -7,7 +7,14 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildPlan, tagsFrom, type MetaView, type PolicyView, type Tag } from './settle.service';
+import {
+  buildPlan,
+  isAttendanceScoredActivity,
+  tagsFrom,
+  type MetaView,
+  type PolicyView,
+  type Tag,
+} from './settle.service';
 
 const policy: PolicyView = {
   category: 'selfstudy',
@@ -152,4 +159,36 @@ test('迟到关闭、早退开启时，同时迟到早退按早退计分', () =>
   assert.equal(items.length, 1);
   assert.equal(items[0].category, 'early');
   assert.equal(items[0].delta, -10);
+});
+
+
+test('活动类（event）开启签到也参与考勤计分：按 eventPoints 加分、缺勤扣分', () => {
+  assert.equal(isAttendanceScoredActivity({ checkinEnabled: true }), true);
+  assert.equal(isAttendanceScoredActivity({ checkinEnabled: false }), false);
+  const eventPolicy: PolicyView = {
+    category: 'event',
+    eventPoints: 1,
+    countAbsent: true,
+    countLate: true,
+    countEarly: true,
+    absentPenalty: 20,
+    latePenalty: 10,
+    missingOutPenalty: 10,
+  };
+  const eventMeta: MetaView = {
+    category: 'event',
+    eventPoints: 1,
+    scoreEnabled: true,
+    countAbsent: true,
+    countLate: true,
+    countEarly: true,
+  };
+  const present = buildPlan([tag({ sno: 'A', status: 'present' })], eventPolicy, eventMeta, '27元旦');
+  assert.equal(present.length, 1);
+  assert.equal(present[0].category, 'present');
+  assert.equal(present[0].delta, 1);
+  const absent = buildPlan([tag({ sno: 'B', status: 'absent' })], eventPolicy, eventMeta, '27元旦');
+  assert.equal(absent.length, 1);
+  assert.equal(absent[0].category, 'absent');
+  assert.equal(absent[0].delta, -20);
 });

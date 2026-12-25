@@ -7,6 +7,7 @@ import {
   buildPlan,
   dedupeKeyOf,
   fingerprintOf,
+  isAttendanceScoredActivity,
   readCheckinShape,
   readPolicy,
   summarize,
@@ -18,7 +19,7 @@ import {
   type TagFacts,
 } from './settle.engine';
 
-export { buildPlan, dedupeKeyOf, fingerprintOf, readPolicy, tagsFrom };
+export { buildPlan, dedupeKeyOf, fingerprintOf, isAttendanceScoredActivity, readPolicy, tagsFrom };
 export type { MetaView, PolicyView, Tag, TagFacts };
 
 /** 只读结算事实所需的 Prisma 能力；PrismaService 与事务客户端都满足 */
@@ -158,10 +159,10 @@ export class SettleService {
         endAt: { lt: new Date() },
         status: { notIn: ['archived', 'cancelled'] },
         /**
-         * 报名/活动类（`type='event'`）和没开签到的活动不参与考勤结算。
-         * 它们混在结算中心里只会误导：点进去结算会把全班记缺勤。
+         * 只看是否开启签到：报名活动 `checkinEnabled=false` 不参与；
+         * 活动类（`type='event'`）若开启签到并配置了 eventPoints/扣分策略，
+         * 同样需要结算（如元旦活动签到）。
          */
-        type: { not: 'event' },
         checkinEnabled: true,
       },
       orderBy: { endAt: 'desc' },
@@ -496,10 +497,10 @@ export class SettleService {
     type: string;
     checkinEnabled: boolean;
   }): Promise<void> {
-    if (activity.type === 'event' || !activity.checkinEnabled) {
+    if (!isAttendanceScoredActivity(activity)) {
       throw new BadRequestException({
         code: 'not_attendance_activity',
-        message: `「${activity.title}」是报名/活动类，不参与考勤结算`,
+        message: `「${activity.title}」未开启签到，不参与考勤结算`,
       });
     }
     const records = await this.prisma.checkinRecord.count({ where: { activityId: activity.id } });
@@ -537,9 +538,9 @@ export class SettleService {
       const activity = await this.prisma.activity.findUnique({ where: { id: activityId } });
       if (!activity) return { ok: false, created: 0, skipped: false, reason: '活动不存在' };
 
-      // 非考勤活动 / 零签到记录：静默跳过，别在 cron 里刷错误
-      if (activity.type === 'event' || !activity.checkinEnabled) {
-        return { ok: true, created: 0, skipped: true, reason: '非考勤活动' };
+      // 未开启签到的报名活动 / 零签到记录：静默跳过，别在 cron 里刷错误
+      if (!isAttendanceScoredActivity(activity)) {
+        return { ok: true, created: 0, skipped: true, reason: '未开启签到，不参与积分结算' };
       }
       const recCount = await this.prisma.checkinRecord.count({ where: { activityId } });
       if (recCount === 0) {

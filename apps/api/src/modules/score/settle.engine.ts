@@ -75,6 +75,18 @@ const int = (v: unknown, d: number, lo: number, hi: number): number => {
 const bool = (v: unknown, d: boolean): boolean => (typeof v === 'boolean' ? v : d);
 
 /** 解析 Activity.scorePolicy（唯一权威的扣分值来源：ScoreMeta 没有 penalty 列） */
+/**
+ * 是否属于考勤计分活动。
+ *
+ * 只看 `checkinEnabled`，不能看 `type`：活动（event）同样可以开启签到，
+ * 并按 `eventPoints` 给到场加分、按策略扣迟到/缺勤；报名活动用
+ * `checkinEnabled=false` 区分。历史上按 `type==='event'` 排除，导致
+ * 元旦等活动类签到已关闭却没有任何积分分录（也没有 score_meta）。
+ */
+export function isAttendanceScoredActivity(activity: { checkinEnabled: boolean }): boolean {
+  return activity.checkinEnabled;
+}
+
 export function readPolicy(raw: Prisma.JsonValue | null): PolicyView {
   const o = (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
   const category = typeof o.category === 'string' && CATEGORIES.includes(o.category) ? o.category : 'course';

@@ -339,8 +339,7 @@ export class ActivityService {
       where: {
         status: 'closed',
         endAt: { lt: new Date(), gte: cutoff },
-        // 只有考勤类活动才结算；报名类/没开签到的活动结算会把全班记缺勤
-        type: { not: 'event' },
+        // 只结算开启签到的活动（报名活动 checkinEnabled=false）；活动类签到也要记分
         checkinEnabled: true,
         // 一条签到记录都没有 → 这场根本没启用签到，不能按名单全记缺勤
         checkins: { some: {} },

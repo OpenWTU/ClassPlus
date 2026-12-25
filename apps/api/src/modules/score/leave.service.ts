@@ -506,8 +506,8 @@ export class LeaveService {
     const started = await this.prisma.activity.findFirst({
       where: {
         classCode,
+        // 只看是否开启签到；活动类（event）签到同样属于考勤，不能用时段补假绕开
         checkinEnabled: true,
-        type: { not: 'event' },
         startAt: { lt: endAt },
         endAt: { gt: startAt },
         status: { in: ['open', 'closed', 'archived'] },

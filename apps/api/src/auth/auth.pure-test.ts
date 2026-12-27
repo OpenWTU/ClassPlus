@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { bigId } from '../common/access';
 import { applyViewAs } from './view-as';
+import { REUSE_GRACE_MS, isRecentRotationGrace, shouldRevokeFamilyOnReplay } from './token.policy';
 import type { AuthContext, WorkspaceItem } from '@classplus/shared';
 
 test('bigId 接受合法 int64 上界并拒绝 0 / 越界 / 非数字', () => {
@@ -61,4 +62,20 @@ test('View-As 不能提权、非法角色/未知班直接忽略', () => {
   assert.equal(applyViewAs(ctx, 'A:foobar'), ctx);
   assert.equal(applyViewAs(ctx, 'NOPE:student'), ctx);
   assert.equal(applyViewAs(ctx, undefined), ctx);
+});
+
+
+test('refresh 重放宽限期：刚轮换 10s 内只拒绝，不吊销家族', () => {
+  const now = 1_800_000_000_000;
+  const recent = new Date(now - 2_000);
+  const old = new Date(now - REUSE_GRACE_MS - 1);
+  assert.equal(isRecentRotationGrace(recent, 'rotated', now), true);
+  assert.equal(isRecentRotationGrace(recent, 'logout', now), false);
+  assert.equal(isRecentRotationGrace(old, 'rotated', now), false);
+  assert.equal(isRecentRotationGrace(null, 'rotated', now), false);
+  // 仅超过宽限期的 rotated 重放才触发家族吊销；logout/revoke_all 不牵连
+  assert.equal(shouldRevokeFamilyOnReplay(old, 'rotated', now), true);
+  assert.equal(shouldRevokeFamilyOnReplay(recent, 'rotated', now), false);
+  assert.equal(shouldRevokeFamilyOnReplay(old, 'logout', now), false);
+  assert.equal(shouldRevokeFamilyOnReplay(old, 'revoke_all', now), false);
 });

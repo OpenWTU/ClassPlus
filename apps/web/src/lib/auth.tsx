@@ -259,7 +259,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
        * 原生有自己那条轮换链，每次刷新都重新接管会在
        * `platform_session` 里每 15 分钟堆一条新会话。
        */
-      caps.session.adopt(tokens.accessToken);
+      // 登录是会话起点：强制重建原生的独立后台会话，不能因为原生还留着
+      // 旧 TokenStore（可能服务端早已吊销）就跳过，否则旧链下次 refresh 会 401。
+      const rebuilt = caps.session.rebuild(tokens.accessToken);
+      if (!rebuilt.handed) caps.session.adopt(tokens.accessToken);
       setSessionError(false);
 
       /**
@@ -297,8 +300,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const adoptTokens = useCallback(async (accessToken: string, refreshToken: string) => {
     const requestId = ++authEpoch.current;
     tokenStore.set({ accessToken, refreshToken, expiresIn: 900 });
-    // SSO 回调是另一条会话起点，同样要把 access 交给原生
-    caps.session.adopt(accessToken);
+    // SSO 回调是另一条会话起点，同样强制重建原生独立会话，替换掉旧 TokenStore
+    const rebuilt = caps.session.rebuild(accessToken);
+    if (!rebuilt.handed) caps.session.adopt(accessToken);
     const me = await api.get<AuthContext>('/auth/me');
     if (requestId !== authEpoch.current) {
       throw new ApiError(409, 'login_superseded', '登录状态已变化，请重试');

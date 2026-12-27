@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../prisma/prisma.service';
 import { randomToken, sha256 } from '../common/crypto';
+import { isRecentRotationGrace, shouldRevokeFamilyOnReplay } from './token.policy';
 
 const ACCESS_TTL = '15m';
 const REFRESH_DAYS = 30;
@@ -19,7 +20,15 @@ export class TokenService {
     private readonly prisma: PrismaService,
   ) {}
 
-  async issue(accountId: bigint, personId: bigint, sno: string, ua?: string, ip?: string): Promise<TokenPair> {
+  async issue(
+    accountId: bigint,
+    personId: bigint,
+    sno: string,
+    ua?: string,
+    ip?: string,
+    /** 轮换时传上一条链的家族 ID；新登录不传则开新家族 */
+    familyId?: string,
+  ): Promise<TokenPair> {
     const accessToken = await this.jwt.signAsync(
       { sub: String(personId), sno, aid: String(accountId) },
       { expiresIn: ACCESS_TTL },
@@ -30,6 +39,7 @@ export class TokenService {
       data: {
         accountId,
         refreshTokenHash: sha256(refreshToken),
+        familyId: familyId || randomToken(16),
         ua: ua?.slice(0, 255),
         ip: ip?.slice(0, 64),
         expiresAt,
@@ -47,15 +57,20 @@ export class TokenService {
     });
     if (!session || session.expiresAt <= new Date()) return null;
     /**
-     * 已吊销的 refresh 再次出现，是顺序重放（不是并发抢写）。
+     * 已吊销的 refresh 再次出现：
+     *  - 刚轮换的 10 秒宽限期内（并发/网络重试）只拒绝本次请求，不吊销家族；
+     *  - 超过宽限期的 Rotated 重放 = 被盗/旧客户端重放 → 只吊销**同一条家族链**；
+     *  - 登出/全踢导致的吊销不牵连任何其它登录。
      *
-     * 不能在这里直接返回 null：那样下面 `claimed.count !== 1` 的分支只在
-     * 两个请求同时读到 `revokedAt = null` 的极窄竞态里才会命中，攻击者拿着
-     * 上一轮 token 顺序重放时，账号里其他仍活跃的会话永远不会被吊销。
-     * 按轮换的 reuse detection 语义，重放即吊销该账号所有活跃会话。
+     * 不能像旧实现那样直接 revokeAllForPerson：旧客户端（原生后台、另一个标签页）
+     * 拿几个月前的死 refresh 重放一次，会把用户刚密码登录的网页会话和 SSO 会话
+     * 全部连坐踢下线。
      */
     if (session.revokedAt) {
-      await this.revokeAllForPerson(session.account.personId);
+      if (isRecentRotationGrace(session.revokedAt, session.revokedReason)) return null;
+      if (shouldRevokeFamilyOnReplay(session.revokedAt, session.revokedReason)) {
+        await this.revokeFamily(session.familyId);
+      }
       return null;
     }
     if (session.account.disabledAt) return null;
@@ -80,16 +95,31 @@ export class TokenService {
      * 这比 `SELECT ... FOR UPDATE` 少一次往返，效果相同。
      *
      * 顺带：命中"已被别人用掉"时说明这条 token 被重放了。
-     * 此时把**该账号所有活跃会话**一并吊销 —— 用户会被要求重新登录，
-     * 而攻击者手上的链也一起失效。这是轮换机制该有的 reuse detection。
+     * 只吊销**它所属的轮换家族**（见 revokeFamily），攻击者手上的同链
+     * 后代随之失效；同一人的其它登录（密码网页 / SSO / 原生后台）不受牵连。
+     * 10 秒宽限期内的并发重试只拒绝本次请求、不吊销家族。
      */
+    // 兼容旧数据：没有家族的会话在第一次成功轮换时补上家族
+    const familyId = session.familyId ?? `legacy-${session.id}`;
     const claimed = await this.prisma.session.updateMany({
       where: { id: session.id, revokedAt: null, expiresAt: { gt: new Date() } },
-      data: { revokedAt: new Date() },
+      data: {
+        revokedAt: new Date(),
+        revokedReason: 'rotated',
+        ...(session.familyId ? {} : { familyId }),
+      },
     });
     if (claimed.count !== 1) {
-      // 重放：保守起见把该账号的活跃会话全杀，让双方都必须重新登录
-      await this.revokeAllForPerson(session.account.personId);
+      // 并发抢输：可能是刚轮换成功的极短窗口，或这条家族已被吊销
+      const fresh = await this.prisma.session.findUnique({
+        where: { id: session.id },
+        select: { familyId: true, revokedAt: true, revokedReason: true },
+      });
+      if (fresh && !isRecentRotationGrace(fresh.revokedAt, fresh.revokedReason)) {
+        if (shouldRevokeFamilyOnReplay(fresh.revokedAt, fresh.revokedReason)) {
+          await this.revokeFamily(fresh.familyId);
+        }
+      }
       return null;
     }
     return this.issue(
@@ -98,30 +128,32 @@ export class TokenService {
       session.account.person.sno,
       ua,
       ip,
+      familyId,
     );
   }
 
   async revoke(refreshToken: string): Promise<void> {
     await this.prisma.session
-      .updateMany({ where: { refreshTokenHash: sha256(refreshToken) }, data: { revokedAt: new Date() } })
+      .updateMany({
+        where: { refreshTokenHash: sha256(refreshToken) },
+        data: { revokedAt: new Date(), revokedReason: 'logout' },
+      })
       .catch(() => undefined);
   }
 
   /**
-   * 吊销这个人的**全部**账号会话。
+   * 只吊销一条 refresh 轮换家族（从某次登录/接管开始派生出的所有后代）。
    *
-   * 同一个人可能同时有 local / casdoor 两条 Account（见 AuthService.changePassword）。
-   * 重放检测只杀当前 account 会留下另一条 refresh 链，与改密码/退出所有设备的口径不一致。
+   * 与旧 `revokeAllForPerson` 的关键区别：
+   *   · 同一人的密码网页登录、统一登录、原生后台各是独立家族；
+   *   · 一条旧客户端链被重放，只影响它自己的家族，
+   *     不会连坐把刚发生的密码登录/SSO 一起踢下线。
    */
-  async revokeAllForPerson(personId: bigint): Promise<void> {
-    const accounts = await this.prisma.account.findMany({
-      where: { personId },
-      select: { id: true },
-    });
-    if (accounts.length === 0) return;
+  async revokeFamily(familyId: string | null | undefined): Promise<void> {
+    if (!familyId) return;
     await this.prisma.session.updateMany({
-      where: { accountId: { in: accounts.map((a) => a.id) }, revokedAt: null },
-      data: { revokedAt: new Date() },
+      where: { familyId, revokedAt: null },
+      data: { revokedAt: new Date(), revokedReason: 'reuse' },
     });
   }
 
@@ -153,7 +185,7 @@ export class TokenService {
         revokedAt: null,
         ...(keep.length > 0 ? { refreshTokenHash: { notIn: keep } } : {}),
       },
-      data: { revokedAt: new Date() },
+      data: { revokedAt: new Date(), revokedReason: 'revoke_all' },
     });
     return count;
   }

@@ -53,3 +53,24 @@ export function pickReusableLiveChallenge<T extends LiveChallengeLike>(
   }
   return null;
 }
+
+
+/* ========================================================================== */
+/* 外部扫码落地票据                                                            */
+/* ========================================================================== */
+
+/**
+ * 大屏码只有 30 秒有效；用微信/QQ/系统相机扫码后，往往要经过登录页再回来，
+ * 回来时原码早已过期。落地页在**原码仍有效的那一刻**调用 exchange 接口换一张
+ * 一次性票据，登录回来后用票据提交，不用再扫一次。
+ *
+ * - 前缀可与原始大屏码区分，也禁止拿票据再换票据（防止无限续期）；
+ * - 票据 maxUses=1：只够一个人用，不把 30 秒防截图转发扩大成 5 分钟群发。
+ */
+export const SCAN_TICKET_PREFIX = 'st1_';
+/** 覆盖扫码落地 → 登录 → 回跳 → 定位授权的完整链路 */
+export const SCAN_TICKET_TTL_MS = 5 * 60_000;
+
+export function isScanTicketToken(token: string): boolean {
+  return token.startsWith(SCAN_TICKET_PREFIX);
+}

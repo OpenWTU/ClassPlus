@@ -79,6 +79,12 @@ export const selfCheckinSchema = checkinSchema.extend({
   }
 });
 
+/** POST /activities/:id/checkin-ticket —— 外部扫码落地后换取登录缓冲票据 */
+export const scanTicketSchema = z.object({
+  token: z.string().trim().min(4).max(64),
+});
+export type ScanTicketInput = z.infer<typeof scanTicketSchema>;
+
 /** 自助签到入参（shared CheckinInput 的超集，多了 accuracy） */
 export type SelfCheckinInput = z.infer<typeof selfCheckinSchema> & Pick<CheckinInput, 'direction'>;
 

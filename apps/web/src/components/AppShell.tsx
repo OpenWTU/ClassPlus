@@ -22,6 +22,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRealtimeBridge } from '@/lib/useRealtimeBridge';
 import { useAuth } from '@/lib/auth';
 import { NoticeUnreadBadge } from '@/features/notice/NoticeUnreadBadge';
+import { primeScanFromPath } from '@/features/checkin/scanLanding';
 import { cn } from '@/lib/cn';
 import { useTheme } from '@/lib/theme';
 import { Dropdown, DropdownDivider, DropdownItem, DropdownLabel } from './Dropdown';
@@ -192,7 +193,17 @@ export function AppShell() {
   }
 
   if (status === 'anonymous' || !user) {
-    return <Navigate to="/login" replace />;
+    /**
+     * 扫码签到地址（`/checkin?a=..&t=..`）被拦到登录页时必须整段保留：
+     *  - 先记住落地地址并立刻把 30 秒大屏码换成登录缓冲票据；
+     *  - 再把完整 pathname+search 放进 `redirect`，登录成功后原样回来自动提交。
+     */
+    const target =
+      typeof window !== 'undefined'
+        ? `${window.location.pathname}${window.location.search}${window.location.hash}`
+        : '/';
+    if (typeof window !== 'undefined') primeScanFromPath(target);
+    return <Navigate to="/login" search={{ redirect: target }} replace />;
   }
 
   const activeLabel = routeLabel(pathname);

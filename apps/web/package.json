@@ -16,6 +16,7 @@
     "@classplus/shared": "workspace:*",
     "@tanstack/react-query": "^5.64.1",
     "@tanstack/react-router": "^1.95.1",
+    "@zxing/library": "0.21.3",
     "clsx": "^2.1.1",
     "html5-qrcode": "^2.3.8",
     "lucide-react": "^0.473.0",

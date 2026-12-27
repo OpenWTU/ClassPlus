@@ -1,6 +1,20 @@
 import { CameraOff, LoaderCircle, Minus, Plus, Zap, ZapOff } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { nextCamera, rankRearCameras, type CameraCandidate } from './camera-select';
+import type {
+  DecodeHintType as ZxingDecodeHintType,
+  MultiFormatReader as ZxingMultiFormatReader,
+} from '@zxing/library';
+
+/** 原生 BarcodeDetector 的最小类型（TS DOM lib 尚未内置） */
+interface NativeBarcodeDetector {
+  detect(source: CanvasImageSource): Promise<Array<{ rawValue?: string }>>;
+}
+interface NativeBarcodeDetectorCtor {
+  new (options?: { formats?: string[] }): NativeBarcodeDetector;
+  getSupportedFormats?: () => Promise<string[]>;
+}
+
 
 /** 摄像头失败的归一化类型：界面据 kind 给不同的降级话术 */
 export interface CameraFailure {
@@ -141,10 +155,15 @@ export function CameraScanner({ active, onDetect, onFailure, compact = false }: 
 
     void (async () => {
       try {
-        const { Html5Qrcode } = await import('html5-qrcode');
+        const { Html5Qrcode, Html5QrcodeSupportedFormats } = await import('html5-qrcode');
         if (disposed) return;
 
-        const scanner = new Html5Qrcode(containerId, { verbose: false });
+        const scanner = new Html5Qrcode(containerId, {
+          verbose: false,
+          formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE],
+          // Android Chrome/WebView 上优先用系统 ML BarcodeDetector，比 jsQR 更抗倾斜/小码
+          experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+        });
         scannerRef.current = scanner as unknown as typeof scannerRef.current;
 
         /**
@@ -153,11 +172,32 @@ export function CameraScanner({ active, onDetect, onFailure, compact = false }: 
          * 抽成函数是因为多摄切换需要「停掉再用另一个 deviceId 起来」，
          * 配置必须两处完全一致，否则切换后取景框、fps 都会变。
          */
+        /**
+         * 请求原生高分辨率取景。
+         *
+         * 原来只传 `{ facingMode: 'environment' }`，浏览器常给 640×480；
+         * 现在 ideal 1920×1080，给「很远的小码」留足像素。用 ideal 而非 exact，
+         * 设备不支持时会自动降级，不会启动失败。
+         */
+        const buildVideoConstraints = (target: string | MediaTrackConstraints): MediaTrackConstraints => {
+          const base: MediaTrackConstraints =
+            typeof target === 'string'
+              ? { deviceId: { exact: target } }
+              : target;
+          return {
+            ...base,
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
+          };
+        };
+
         const startScanner = async (target: string | MediaTrackConstraints) => {
+          const videoConstraints = buildVideoConstraints(target);
           await scanner.start(
-            target,
+            videoConstraints,
             {
-              fps: 12,
+              // 高分辨率独立解码循环（见下方 effect）负责主识别；html5-qrcode 低分辨率兜底即可
+              fps: 8,
               // 取景框按容器自适应，留出边距，别贴着边缘（边缘畸变大，解码率低）
               qrbox: (w: number, h: number) => {
                 const edge = Math.floor(Math.min(w, h) * 0.68);
@@ -166,6 +206,8 @@ export function CameraScanner({ active, onDetect, onFailure, compact = false }: 
               aspectRatio: 1,
               // 允许画幅翻转：部分安卓机后置也有镜像模式，关掉反而扫不到
               disableFlip: false,
+              // 传了 videoConstraints 后 html5-qrcode 用它来 getUserMedia，不再用第一个参数
+              videoConstraints,
             },
             (text: string) => {
               if (disposed || !text) return;
@@ -353,6 +395,167 @@ export function CameraScanner({ active, onDetect, onFailure, compact = false }: 
           // 相机没起来就卸载，属于正常路径
         }
       }
+    };
+  }, [active, containerId]);
+
+  /* ------------------------------------------------------- 高分辨率独立解码 */
+
+  /**
+   * html5-qrcode 的扫描画布按取景框 CSS 尺寸（手机上约 240px）创建，1080p 画面
+   * 被重采样到 240px 后，小二维码只剩十几个像素，斜一点更认不出来。
+   *
+   * 这里直接读原生分辨率的 <video>，在多尺度中央区域上独立解码：
+   *  - 支持 BarcodeDetector（Android Chrome/WebView）时用系统 ML 检测，抗倾斜/小码最强；
+   *  - 否则按需加载 ZXing（TRY_HARDER）在原生分辨率上解码（iOS / 微信 X5 等）；
+   *  - 72% / 50%（小码再放大采样）/ 90%（稍偏的码）三轮轮换；
+   *  - html5-qrcode 自己的低分辨率解码保留兜底，识别到任一结果都会走 onDetect。
+   */
+  useEffect(() => {
+    if (!active) return;
+    let stopped = false;
+    let timer: number | undefined;
+    let detector: NativeBarcodeDetector | null = null;
+    let reader: ZxingMultiFormatReader | null = null;
+    let zxing: typeof import('@zxing/library') | null = null;
+    let initPromise: Promise<void> | null = null;
+    let nativeFailed = false;
+    let detectorErrors = 0;
+    let lastValue = '';
+    let lastAt = 0;
+    let tick = 0;
+    let busy = false;
+
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+    const initDecoder = () => {
+      if (initPromise) return initPromise;
+      initPromise = (async () => {
+        if (!nativeFailed) {
+          const Ctor = (window as unknown as { BarcodeDetector?: NativeBarcodeDetectorCtor }).BarcodeDetector;
+          if (Ctor) {
+            try {
+              const formats = await Ctor.getSupportedFormats?.();
+              if (!formats || formats.includes('qr_code')) {
+                detector = new Ctor({ formats: ['qr_code'] });
+                return;
+              }
+            } catch {
+              /* 原生构造失败，降级 ZXing */
+            }
+          }
+        }
+        try {
+          const mod = await import('@zxing/library');
+          const hints = new Map<ZxingDecodeHintType, unknown>();
+          hints.set(mod.DecodeHintType.TRY_HARDER, true);
+          hints.set(mod.DecodeHintType.POSSIBLE_FORMATS, [mod.BarcodeFormat.QR_CODE]);
+          const r = new mod.MultiFormatReader();
+          r.setHints(hints);
+          zxing = mod;
+          reader = r;
+        } catch {
+          /* 两种解码器都没起来：交给 html5-qrcode 内置解码兜底 */
+        }
+      })();
+      return initPromise;
+    };
+
+    const emit = (text: string) => {
+      const now = Date.now();
+      // 高分辨率先识别到也刷新「卡住换摄像头」计时器
+      lastHitRef.current = now;
+      if (text === lastValue && now - lastAt < 1000) return;
+      lastValue = text;
+      lastAt = now;
+      detectRef.current(text);
+    };
+
+    const schedule = (ms: number) => {
+      if (stopped) return;
+      timer = window.setTimeout(() => void run(), ms);
+    };
+
+    const run = async () => {
+      if (stopped || busy) return;
+      busy = true;
+      let available = true;
+      try {
+        const video = document
+          .getElementById(containerId)
+          ?.querySelector('video') as HTMLVideoElement | null;
+        if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
+          return;
+        }
+        if (!detector && !reader) {
+          await initDecoder();
+        }
+        if (stopped) return;
+        if (!detector && !reader) {
+          available = false;
+          return;
+        }
+        if (!ctx) {
+          available = false;
+          return;
+        }
+
+        const vw = video.videoWidth;
+        const vh = video.videoHeight;
+        const minSide = Math.min(vw, vh);
+        const ratio = [0.72, 0.5, 0.9][tick % 3] ?? 0.72;
+        tick += 1;
+        const srcSide = Math.max(2, Math.floor(minSide * ratio));
+        const sx = Math.max(0, Math.floor((vw - srcSide) / 2));
+        const sy = Math.max(0, Math.floor((vh - srcSide) / 2));
+        // 50% 中央裁切时做双线性放大（小码模块更有机会被识别），其它保持原生分辨率
+        const out =
+          ratio <= 0.5
+            ? Math.min(1100, Math.max(760, srcSide * 2))
+            : Math.min(1280, srcSide);
+        if (canvas.width !== out || canvas.height !== out) {
+          canvas.width = out;
+          canvas.height = out;
+        }
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(video, sx, sy, srcSide, srcSide, 0, 0, out, out);
+
+        let text = '';
+        if (detector) {
+          try {
+            const results = await detector.detect(canvas);
+            text = results.map((r) => r.rawValue ?? '').find(Boolean) ?? '';
+            detectorErrors = 0;
+          } catch {
+            detectorErrors += 1;
+            // 个别环境声明支持但 detect(canvas) 持续抛错 → 三条后切 ZXing
+            if (detectorErrors >= 3) {
+              detector = null;
+              nativeFailed = true;
+              initPromise = null;
+            }
+          }
+        } else if (reader && zxing) {
+          try {
+            const source = new zxing.HTMLCanvasElementLuminanceSource(canvas, true);
+            const bitmap = new zxing.BinaryBitmap(new zxing.HybridBinarizer(source));
+            text = reader.decodeWithState(bitmap).getText();
+          } catch {
+            /* NotFoundException：这一帧没找到码，属于正常 */
+          }
+        }
+        if (!stopped && text) emit(text);
+      } finally {
+        busy = false;
+        if (!stopped && available) schedule(detector ? 72 : 105);
+      }
+    };
+
+    schedule(120);
+    return () => {
+      stopped = true;
+      if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [active, containerId]);
 

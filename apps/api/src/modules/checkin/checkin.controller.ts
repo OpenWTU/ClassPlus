@@ -2,7 +2,7 @@ import { Body, Controller, Get, Param, Patch, Post, Query, Req, Res } from '@nes
 import type { Request, Response } from 'express';
 import { manualMarkSchema } from '@classplus/shared';
 import type { AuthContext } from '@classplus/shared';
-import { Ctx, RequireRole } from '../../common/auth.decorators';
+import { Ctx, Public, RequireRole } from '../../common/auth.decorators';
 import { issuePersonalCode } from './checkin.personal-code';
 import { ZodPipe } from '../../common/zod.pipe';
 import { DownloadTicketService } from '../download/download-ticket.service';
@@ -14,6 +14,7 @@ import {
   overrideSchema,
   overridesQuerySchema,
   reviewDecisionSchema,
+  scanTicketSchema,
   selfCheckinSchema,
 } from './checkin.dto';
 import type {
@@ -26,6 +27,7 @@ import type {
   OverridesQuery,
   RequestMeta,
   ReviewInput,
+  ScanTicketInput,
   SelfCheckinInput,
 } from './checkin.dto';
 import { CheckinService, XLSX_MIME } from './checkin.service';
@@ -64,6 +66,19 @@ export class CheckinController {
     @Req() req: Request,
   ) {
     return this.checkins.selfCheckin(id, dto, ctx, requestMeta(req));
+  }
+
+  /**
+   * POST /activities/:id/checkin-ticket —— 外部浏览器扫码落地时换取登录缓冲票据。
+   * 不要求登录（微信/QQ/浏览器首开还没有身份）；原码必须当下有效，票据 5 分钟单人一次。
+   */
+  @Public()
+  @Post(':id/checkin-ticket')
+  checkinTicket(
+    @Param('id') id: string,
+    @Body(new ZodPipe(scanTicketSchema)) dto: ScanTicketInput,
+  ) {
+    return this.checkins.exchangeScanTicket(id, dto);
   }
 
   /** POST /activities/:id/checkin/manual —— 班委代签/改判 */

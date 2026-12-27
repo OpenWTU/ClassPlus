@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Camera, CircleAlert, Keyboard, ScanLine } from 'lucide-react';
+import { Camera, CircleAlert, Keyboard, LoaderCircle, ScanLine } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -15,6 +15,7 @@ import { locate, type GeoPoint } from './geo';
 import { checkinKeys } from './keys';
 import { CHECKIN_STATUS_META, formatDateTime } from './meta';
 import { parseQrPayload } from './qr';
+import { clearScanLanding, resolveScanToken } from './scanLanding';
 import { riskLabels } from './riskMeta';
 import type { CheckinResult } from './types';
 
@@ -69,6 +70,9 @@ export function ScanCheckinDialog({
   const [manualToken, setManualToken] = useState('');
   const [manualActivityId, setManualActivityId] = useState(activityId ?? '');
   const [result, setResult] = useState<CheckinResult | null>(null);
+  /** 扫码落地自动提交失败时的持久错误（toast 会消失，要能重试/看清原因） */
+  const [autoError, setAutoError] = useState<string | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
   const submittedRef = useRef<string | null>(null);
 
   const mutation = useMutation({
@@ -82,6 +86,8 @@ export function ScanCheckinDialog({
     },
     onSuccess: (data, vars) => {
       setResult(data);
+      setAutoError(null);
+      clearScanLanding();
       void queryClient.invalidateQueries({ queryKey: checkinKeys.listPrefix });
       void queryClient.invalidateQueries({ queryKey: ['activity', vars.activityId] });
       void queryClient.invalidateQueries({ queryKey: checkinKeys.myCheckinsPrefix });
@@ -103,9 +109,11 @@ export function ScanCheckinDialog({
       });
     },
     onError: (error) => {
-      toast.error(errorMessage(error));
+      const text = errorMessage(error);
+      toast.error(text);
       // 允许用户换一个 token 重试
       submittedRef.current = null;
+      if (autoToken) setAutoError(text);
     },
   });
 
@@ -123,6 +131,7 @@ export function ScanCheckinDialog({
     setResult(null);
     setCameraFailure(null);
     setManualOpen(false);
+    setAutoError(null);
     // 上次粘在框里的旧 token 必须清掉：它已经过期，重开还留着只会让人白白提交失败
     setManualToken('');
     submittedRef.current = null;
@@ -133,25 +142,26 @@ export function ScanCheckinDialog({
     if (!open || !autoToken) return;
     if (submittedRef.current === autoToken) return;
     if (!activityId) {
-      setCameraFailure({
-        kind: 'unknown',
-        message: '二维码链接里没有活动信息，请在活动详情页再试，或手动输入。',
-      });
+      const message = '二维码链接里没有活动信息，请重新扫描最新大屏二维码，或从活动详情页进入。';
+      setCameraFailure({ kind: 'unknown', message });
+      setAutoError(message);
       return;
     }
     submittedRef.current = autoToken;
+    setAutoError(null);
 
     /**
-     * 学生用相机扫大屏码直接落地到这里，只有「扫码」这一个动作。
-     * 围栏活动必须带坐标，否则后端回 location_required，学生还得再点一次 ——
-     * 所以落地后先静默取一次位置，拿到就一起提交。
+     * 学生用系统相机/微信/QQ/浏览器扫大屏码直接落地到这里，只有「扫码」这一个动作。
      *
-     * 首次会弹浏览器的定位授权框，这一步没法绕（Web 的硬限制）；
-     * 授权过之后同一域名下就是静默的，真正实现「扫一下就签完」。
+     *  - 立刻用原码换「登录缓冲票据」（页面挂载时已提前发起；这里复用缓存/在途请求）。
+     *    这样即使是从登录页跳回来、或首次定位授权慢了超过 30 秒，也不会失效。
+     *  - 围栏活动必须带坐标，先静默取一次位置；拿不到就照常提交让后端给明确提示。
      */
     let cancelled = false;
+    const ticketPromise = resolveScanToken(activityId, autoToken);
     void (async () => {
       let point = locationRef.current ?? null;
+      const effectiveToken = (await ticketPromise) || autoToken;
       if (!point) {
         const got = await locate({ maximumAge: 60_000, timeout: 8_000 });
         if (cancelled || !openRef.current) return;
@@ -159,12 +169,12 @@ export function ScanCheckinDialog({
       }
       // 用户在定位期间关掉了弹窗：不能再把签到提交出去
       if (cancelled || !openRef.current) return;
-      mutateRef.current({ activityId, token: autoToken, point });
+      mutateRef.current({ activityId, token: effectiveToken, point });
     })();
     return () => {
       cancelled = true;
     };
-  }, [open, autoToken, activityId]);
+  }, [open, autoToken, activityId, retryNonce]);
 
   const submitToken = (token: string) => {
     if (!token.trim()) {
@@ -227,14 +237,16 @@ export function ScanCheckinDialog({
             <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={mutation.isPending}>
               取消
             </Button>
-            <Button
-              variant="outline"
-              leftIcon={<Keyboard className="size-4" />}
-              onClick={() => setManualOpen((prev) => !prev)}
-              disabled={mutation.isPending}
-            >
-              手动输入 token
-            </Button>
+            {!autoToken ? (
+              <Button
+                variant="outline"
+                leftIcon={<Keyboard className="size-4" />}
+                onClick={() => setManualOpen((prev) => !prev)}
+                disabled={mutation.isPending}
+              >
+                手动输入 token
+              </Button>
+            ) : null}
           </>
         )
       }
@@ -265,7 +277,37 @@ export function ScanCheckinDialog({
         </div>
       ) : (
         <div className="space-y-3">
-          {mutation.isPending ? (
+          {autoToken ? (
+            autoError ? (
+              <div className="rounded-card border border-danger/40 bg-danger-soft px-3 py-3">
+                <p className="text-[13px] font-medium text-fg">自动签到没有成功</p>
+                <p className="mt-1 break-words text-[12px] leading-relaxed text-danger">{autoError}</p>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    loading={mutation.isPending}
+                    onClick={() => {
+                      setAutoError(null);
+                      submittedRef.current = null;
+                      setRetryNonce((n) => n + 1);
+                    }}
+                  >
+                    重试提交
+                  </Button>
+                  <span className="text-[11px] text-fg-subtle">
+                    无需再次扫码；重试仍失败时关闭后重新扫描最新大屏码
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-col items-center gap-2 rounded-card border border-border bg-surface-2 py-10 text-center">
+                <LoaderCircle className="size-5 animate-cp-spin text-brand" aria-hidden />
+                <p className="text-[13px] font-medium text-fg">正在自动提交签到…</p>
+                <p className="text-[12px] text-fg-subtle">已读取扫码信息，无需再次扫码，请稍候</p>
+              </div>
+            )
+          ) : mutation.isPending ? (
             <div className="flex flex-col items-center gap-2 rounded-card border border-border bg-surface-2 py-10 text-center">
               <Camera className="size-5 text-brand" aria-hidden />
               <p className="text-[13px] font-medium text-fg">
@@ -291,7 +333,7 @@ export function ScanCheckinDialog({
             />
           )}
 
-          {cameraFailure ? (
+          {!autoToken && cameraFailure ? (
             <div className="flex items-start gap-2 rounded-card border border-warning/40 bg-warning-soft px-3 py-2.5">
               <CircleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
               <div className="min-w-0 flex-1">
@@ -326,7 +368,7 @@ export function ScanCheckinDialog({
             </div>
           ) : null}
 
-          {manualOpen ? (
+          {!autoToken && manualOpen ? (
             <div className="space-y-3 rounded-card border border-border bg-surface-2/60 p-3">
               {!activityId ? (
                 <Field label="活动" required>

@@ -49,6 +49,7 @@ await esbuild.build({
     contents: `
       export { windowsOf, checkoutOpenAt, credentialBlock, selfCheckinBlock, describeCheckinError } from './src/features/checkin/selfCheckin';
       export { derivePhase } from './src/features/checkin/meta';
+      export { parseScanParams, parseScanFromReturnPath, sanitizeReturnPath, isScanTicketToken } from './src/features/checkin/scanLandingPure';
     `,
     resolveDir: here,
     loader: 'ts',
@@ -127,6 +128,29 @@ t('derivePhase 不开签退时 end-W 之后仍为 late 直到 checkoutEnd', () =
   assert.equal(p('11:50'), 'late');
   assert.equal(p('12:10'), 'late');
   assert.equal(p('12:16'), 'ended');
+});
+
+t('扫码落地参数解析：合法 a/t 可读，缺活动/坏 token 丢弃', () => {
+  assert.deepEqual(mod.parseScanParams('?a=245&t=AbCd1234_-xY'), { activityId: '245', token: 'AbCd1234_-xY' });
+  assert.equal(mod.parseScanParams('?t=AbCd1234'), null);
+  assert.equal(mod.parseScanParams('?a=245&t=bad token'), null);
+  assert.equal(mod.parseScanParams('?a=../1&t=AbCd1234'), null);
+});
+
+t('登录回跳只允许站内路径，扫码回跳能解析出落地参数', () => {
+  assert.equal(mod.sanitizeReturnPath('/checkin?a=245&t=AbCd1234'), '/checkin?a=245&t=AbCd1234');
+  assert.equal(mod.sanitizeReturnPath('//evil.example/x'), null);
+  assert.equal(mod.sanitizeReturnPath('https://evil.example/x'), null);
+  assert.equal(mod.sanitizeReturnPath('/\\evil'), null);
+  assert.equal(mod.sanitizeReturnPath('/login?redirect=/x'), null);
+  assert.deepEqual(mod.parseScanFromReturnPath('/checkin?a=245&t=AbCd1234'), {
+    activityId: '245',
+    token: 'AbCd1234',
+  });
+  assert.equal(mod.parseScanFromReturnPath('/checkin?t=AbCd1234'), null);
+  assert.equal(mod.parseScanFromReturnPath('/score?a=245&t=AbCd1234'), null);
+  assert.equal(mod.isScanTicketToken('st1_AbCd1234'), true);
+  assert.equal(mod.isScanTicketToken('AbCd1234'), false);
 });
 
 rmSync(tmp, { recursive: true, force: true });

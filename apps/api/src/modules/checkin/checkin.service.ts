@@ -74,6 +74,9 @@ import {
 import {
   LIVE_CHALLENGE_TTL_MS,
   LIVE_WINDOW_SECONDS,
+  SCAN_TICKET_PREFIX,
+  SCAN_TICKET_TTL_MS,
+  isScanTicketToken,
   pickReusableLiveChallenge,
 } from './checkin.live';
 
@@ -469,7 +472,7 @@ export class CheckinService {
       // 否则导出里所有代登记都长成 manual，分不清是班委点名还是学生自己亮码。
       method = 'reverse_qr';
     } else if (!proxy) {
-      const credential = await this.resolveCredential(activity, policy, input, now, verdict.hasPosition);
+      const credential = await this.resolveCredential(activity, policy, input, now, verdict.hasPosition, targetSno);
       method = credential.method;
       challengeToken = credential.challengeToken;
     }
@@ -1638,6 +1641,70 @@ export class CheckinService {
    * `maxUses` = 名册人数，`expiresAt = now + 30s`；消费粒度是「人×码」。
    * 活动非 open 时把该活动所有未过期 challenge 立即置失效（expiresAt = now）。
    */
+  /**
+   * POST /activities/:id/checkin-ticket —— 外部浏览器扫码落地后换取「登录缓冲票据」。
+   *
+   * 不要求登录：微信/QQ/浏览器首次打开落地页时还没有身份。但原大屏码必须是
+   * **此刻有效、未用尽、属于本活动**的原始码；票据不作为新码再次兑换。
+   * 返回的 ticket 是写入 checkin_challenge 的新记录：5 分钟有效、maxUses=1。
+   * 登录返回后，客户端把原 URL 里的 t 换成这张 ticket 提交，仍走正常的
+   * 登录、定位围栏、名册与风控校验。
+   */
+  async exchangeScanTicket(rawId: string, input: { token: string }) {
+    const activity = await this.activities.findActivityOrThrow(rawId);
+    const policy = this.activities.checkinPolicyOf(activity);
+    const now = new Date();
+
+    if (!activity.checkinEnabled) {
+      throw new BadRequestException({ code: 'checkin_disabled', message: '该活动未开启签到' });
+    }
+    if (activity.status !== 'open') {
+      throw new BadRequestException({ code: 'activity_not_open', message: '活动当前不在可签到状态' });
+    }
+    if (!methodEnabled(policy, 'qr')) {
+      throw new BadRequestException({ code: 'qr_not_enabled', message: '该活动没有开启扫码签到' });
+    }
+
+    const token = input.token.trim();
+    if (isScanTicketToken(token)) {
+      // 禁止拿票据换票据无限续期
+      throw new BadRequestException({ code: 'bad_token', message: '请重新扫描大屏二维码' });
+    }
+    const challenge = await this.prisma.checkinChallenge.findUnique({ where: { token } });
+    if (!challenge || challenge.activityId !== activity.id) {
+      throw new BadRequestException({ code: 'bad_token', message: '二维码无效，请重新扫描大屏二维码' });
+    }
+    if (challenge.expiresAt.getTime() <= now.getTime()) {
+      throw new BadRequestException({ code: 'token_expired', message: '二维码已过期，请重新扫描大屏二维码' });
+    }
+    if (challenge.usedCount >= challenge.maxUses) {
+      throw new BadRequestException({ code: 'token_exhausted', message: '二维码使用次数已用尽，请重新扫描' });
+    }
+
+    // 顺手清理该活动已过期的旧码/旧票据，避免表无限增长
+    await this.prisma.checkinChallenge.deleteMany({
+      where: { activityId: activity.id, expiresAt: { lt: now } },
+    });
+
+    const expiresAt = new Date(now.getTime() + SCAN_TICKET_TTL_MS);
+    const ticket = `${SCAN_TICKET_PREFIX}${randomToken(24)}`;
+    const row = await this.prisma.checkinChallenge.create({
+      data: {
+        activityId: activity.id,
+        token: ticket,
+        maxUses: 1,
+        usedCount: 0,
+        expiresAt,
+      },
+    });
+    return {
+      activityId: String(activity.id),
+      ticket: row.token,
+      expiresAt: row.expiresAt,
+      ttlSeconds: Math.round(SCAN_TICKET_TTL_MS / 1000),
+    };
+  }
+
   async live(rawId: string, ctx: AuthContext): Promise<LiveSnapshot> {
     const activity = await this.activities.findActivityOrThrow(rawId);
     this.activities.assertOfficer(activity.classCode, ctx);
@@ -2207,6 +2274,7 @@ export class CheckinService {
     input: SelfCheckinInput,
     now: Date,
     hasPosition: boolean,
+    targetSno: string,
   ): Promise<{ method: CheckinMethodName; challengeToken: string | null }> {
     /**
      * 签到方式是**合取**不是析取（2026-12-06 改）。
@@ -2248,10 +2316,23 @@ export class CheckinService {
         });
       }
       if (challenge.usedCount >= challenge.maxUses) {
-        throw new BadRequestException({
-          code: 'token_exhausted',
-          message: '二维码使用次数已用尽，请刷新大屏二维码后重新扫码',
+        /**
+         * 单人一次性票据（maxUses=1）用完后，同一个人网络重试/响应丢失再提交
+         * 应返回幂等的 duplicated，而不是 token_exhausted；其他人仍然用不了。
+         * 普通二维码也沿用同一口径：已用过的本人可安全重试。
+         */
+        const ownUse = await this.prisma.checkinChallengeUse.findUnique({
+          where: {
+            challengeId_personSno: { challengeId: challenge.id, personSno: targetSno },
+          },
+          select: { id: true },
         });
+        if (!ownUse) {
+          throw new BadRequestException({
+            code: 'token_exhausted',
+            message: '二维码使用次数已用尽，请刷新大屏二维码后重新扫码',
+          });
+        }
       }
       challengeToken = challenge.token;
     }

@@ -9,6 +9,7 @@ import { CheckinManageView } from '@/features/checkin/CheckinManageView';
 import { PresenceStatusBadge } from '@/features/checkin/PresenceRosterCard';
 import { ScanCheckinDialog } from '@/features/checkin/ScanCheckinDialog';
 import { useAuth } from '@/lib/auth';
+import { clearScanLanding, primeScanFromPath } from '@/features/checkin/scanLanding';
 
 interface QrLanding {
   activityId: string | null;
@@ -41,20 +42,40 @@ export function CheckinPage() {
   const [autoToken, setAutoToken] = useState<string | null>(landing.token);
   const [landingOpen, setLandingOpen] = useState(Boolean(landing.token || landing.scan));
 
+  /**
+   * 外部浏览器扫码落地（`/checkin?a=..&t=..`）：
+   *  - 一挂载就保留原地址并把 30 秒大屏码换成 5 分钟登录缓冲票据；
+   *  - 不再立刻 replaceState 抹掉 URL：定位授权/票据交换失败时刷新仍能续上；
+   *  - 签到成功或用户关闭弹窗后再清掉查询串，避免刷新重复提交。
+   */
   useEffect(() => {
-    if (!landing.token && !landing.scan) return;
-    window.history.replaceState({}, '', '/checkin');
+    if (!landing.token) return;
+    primeScanFromPath(`${window.location.pathname}${window.location.search}`);
   }, [landing]);
+
+  const clearLandingUrl = () => {
+    if (typeof window !== 'undefined' && window.location.search) {
+      window.history.replaceState({}, '', '/checkin');
+    }
+  };
 
   const landingDialog = (
     <ScanCheckinDialog
       open={landingOpen}
       onOpenChange={(open) => {
         setLandingOpen(open);
-        if (!open) setAutoToken(null);
+        if (!open) {
+          setAutoToken(null);
+          clearScanLanding();
+          clearLandingUrl();
+        }
       }}
       activityId={landing.activityId}
       autoToken={autoToken}
+      onSuccess={() => {
+        clearScanLanding();
+        clearLandingUrl();
+      }}
     />
   );
 

@@ -1,6 +1,6 @@
 import { Navigate, useNavigate } from '@tanstack/react-router';
 import { ExternalLink, Eye, EyeOff, GraduationCap, KeyRound, LoaderCircle, Moon, ShieldCheck, Sun, UserRound } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { api, ApiError } from '@/lib/api';
 import { ChangePasswordDialog } from '@/components/ChangePasswordDialog';
@@ -12,6 +12,13 @@ import { errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { fieldErrors, loginFormSchema } from '@/lib/schemas';
 import { useTheme } from '@/lib/theme';
+import {
+  clearLoginRedirect,
+  primeScanFromPath,
+  readLoginRedirect,
+  saveLoginRedirect,
+  waitForScanFromPath,
+} from '@/features/checkin/scanLanding';
 
 /** 公开路由：/login */
 export function LoginPage() {
@@ -20,6 +27,38 @@ export function LoginPage() {
   const [ssoNote, setSsoNote] = useState('');
   const { resolved, toggle } = useTheme();
   const navigate = useNavigate();
+
+  /**
+   * 登录成功后的回跳地址：来自登录守卫带的 `?redirect=` 或 sessionStorage
+   * （SSO 整页跳转也能找回）。只允许站内路径，防止开放重定向。
+   */
+  const [redirectTo] = useState(() =>
+    typeof window === 'undefined' ? '/' : readLoginRedirect(),
+  );
+  const leavingRef = useRef(false);
+
+  const finishLogin = useCallback(async () => {
+    if (leavingRef.current) return;
+    leavingRef.current = true;
+    try {
+      if (redirectTo !== '/') {
+        // 等落地票据交换完再整页跳回；登录后 /checkin 会直接用票据自动提交，无需再扫码
+        await waitForScanFromPath(redirectTo, 1500);
+        clearLoginRedirect();
+        window.location.replace(redirectTo);
+      } else {
+        clearLoginRedirect();
+        void navigate({ to: '/' });
+      }
+    } catch {
+      leavingRef.current = false;
+    }
+  }, [navigate, redirectTo]);
+
+  // 登录页一打开也为回跳地址里的扫码落地提前换票（AppShell 调用失败/直接刷新时的兜底）
+  useEffect(() => {
+    if (redirectTo !== '/') primeScanFromPath(redirectTo);
+  }, [redirectTo]);
 
   const [values, setValues] = useState({ sno: '', password: '' });
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -53,14 +92,22 @@ export function LoginPage() {
     if (access && refresh) {
       setSubmitting(true);
       void adoptTokens(access, refresh)
-        .then(() => navigate({ to: '/' }))
+        .then(() => finishLogin())
         .catch((e) => setSsoNote(e instanceof ApiError ? e.message : '第三方登录失败'))
         .finally(() => setSubmitting(false));
     }
-  }, [adoptTokens, navigate]);
+  }, [adoptTokens, finishLogin]);
 
-  // 已登录（且不在强制改密流程中）直接进工作台
+  // 已登录且有回跳地址（如密码登录后 status 先刷新）→ 等票据就绪后整页跳回
+  useEffect(() => {
+    if (status === 'authenticated' && isAuthenticated && !gate && redirectTo !== '/') {
+      void finishLogin();
+    }
+  }, [status, isAuthenticated, gate, redirectTo, finishLogin]);
+
+  // 已登录（且不在强制改密流程中）直接进工作台；有回跳地址时由上面的 effect 负责跳转
   if (status === 'authenticated' && isAuthenticated && !gate) {
+    if (redirectTo !== '/') return null;
     return <Navigate to="/" replace />;
   }
 
@@ -83,7 +130,7 @@ export function LoginPage() {
         setPasswordDialogOpen(true);
       } else {
         setGate(false);
-        void navigate({ to: '/' });
+        void finishLogin();
       }
     } catch (err) {
       setGate(false);
@@ -242,6 +289,9 @@ export function LoginPage() {
                 size="lg"
                 block
                 onClick={() => {
+                  // 整页跳到身份提供方前先把回跳地址/扫码落地存进本标签页
+                  saveLoginRedirect(redirectTo);
+                  if (redirectTo !== '/') primeScanFromPath(redirectTo);
                   window.location.href = '/api/auth/oidc/authorize';
                 }}
               >
@@ -277,7 +327,7 @@ export function LoginPage() {
         forced
         onSuccess={() => {
           setGate(false);
-          void navigate({ to: '/' });
+          void finishLogin();
         }}
       />
     </div>

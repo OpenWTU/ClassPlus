@@ -3,7 +3,6 @@ import { RouterProvider } from '@tanstack/react-router';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { OfflineBanner } from '@/components/OfflineBanner';
-import { UpdatePrompt } from '@/components/UpdatePrompt';
 import { ToastProvider } from '@/components/ui';
 import { AuthProvider } from '@/lib/auth';
 import { initCapabilityLayer } from '@/lib/capability';
@@ -42,12 +41,12 @@ createRoot(container).render(
         <ToastProvider>
           <AuthProvider>
             {/*
-              两条全局提示条挂在 Router 之外：
-              它们不属于任何一个路由，出现时也不该引起路由重渲染。
+              离线提示条挂在 Router 之外：不属于任何一个路由，出现时也不该引起路由重渲染。
               层级 z-50 高于侧栏/底栏（z-40），低于弹窗遮罩（z-60+）。
+              Web 有新版本时不再显示"有新版本，刷新即可"横幅，由 lib/pwa/register.ts
+              检测到 version.json / SW 更新后静默自动刷新。
             */}
             <OfflineBanner />
-            <UpdatePrompt />
             <RouterProvider router={router} />
           </AuthProvider>
         </ToastProvider>

@@ -6,7 +6,7 @@
  * | 事 | 时机 | 为什么不能更早/更晚 |
  * |---|---|---|
  * | 注册 SW | 页面加载后（`load` 事件之后） | 抢首屏带宽；Safari 上早注册还会拖慢 LCP |
- * | 更新检测 | 注册后每 30s 一次的 `/version.json` 比对 + SW 的 `waiting` | 部署后旧页面必须能发现"该刷新了"，否则点链接才 404 |
+ * | 更新检测 | 注册后每 30s 一次的 `/version.json` 比对 + SW 的 `waiting` | 部署后旧页面必须能发现更新；**静默自动刷新**，不弹提示条 |
  * | 安装引导 | **用户完成 1 次签到 或 浏览 ≥2 个路由之后** | 首屏弹"装到桌面"是最招人烦的 PWA 反模式（`W-W-09`） |
  *
  * ## 壳内不注册
@@ -36,7 +36,11 @@ type UpdateListener = (info: UpdateInfo) => void;
 const updateListeners = new Set<UpdateListener>();
 let pendingUpdate: UpdateInfo | null = null;
 
-/** 订阅"有新版本"。已存在待处理更新时**立刻**回调一次（避免订阅晚于事件而漏掉）。 */
+/**
+ * 订阅"有新版本"（可选）。
+ * 现在默认行为是静默自动刷新；保留订阅 API 供诊断/埋点使用，
+ * 已存在待处理更新时立刻回调一次（避免订阅晚于事件而漏掉）。
+ */
 export function onUpdateAvailable(fn: UpdateListener): () => void {
   updateListeners.add(fn);
   if (pendingUpdate) {
@@ -60,6 +64,8 @@ function emitUpdate(info: UpdateInfo): void {
       /* ignore */
     }
   }
+  // 现在不再显示"有新版本，刷新即可"提示条：发现更新后静默自动刷新
+  scheduleSilentReload(info);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -126,7 +132,7 @@ async function registerSw(): Promise<void> {
       });
     }
 
-    // 已有 waiting 的 worker（上次访问时下发的）→ 立刻提示
+    // 已有 waiting 的 worker（上次访问时下发的）→ 立刻静默更新
     if (reg.waiting && navigator.serviceWorker.controller) {
       emitUpdate({ reason: 'sw-waiting' });
     }
@@ -136,7 +142,7 @@ async function registerSw(): Promise<void> {
       if (!installing) return;
       installing.addEventListener('statechange', () => {
         if (installing.state === 'installed' && navigator.serviceWorker.controller) {
-          // 新 worker 装好了但有旧的在跑 → 需要用户点刷新
+          // 新 worker 装好了但有旧的在跑 → 静默接管并刷新
           emitUpdate({ reason: 'sw-waiting' });
         }
       });
@@ -154,8 +160,59 @@ async function registerSw(): Promise<void> {
   }
 }
 
+/* -------------------------------------------------------------------------- */
+/* 静默自动更新（不弹提示条）                                                  */
+/* -------------------------------------------------------------------------- */
+
+/** 同一个目标版本最多自动刷新的间隔：防止部署中途/缓存边缘反复刷新 */
+const SILENT_RELOAD_GUARD_KEY = 'cp_silent_update_guard';
+const SILENT_RELOAD_COOLDOWN_MS = 60_000;
+const SILENT_RELOAD_DELAY_MS = 300;
+
+let silentReloadTimer: number | null = null;
+
+interface SilentReloadGuard {
+  target: string;
+  at: number;
+}
+
 /**
- * 应用"立即刷新"。
+ * 发现新版本后直接排一个短延时静默 reload，不显示任何横幅/弹窗/toast。
+ *
+ * 两次发现同一目标版本在 60 秒内只刷一次：如果部署窗口里 index.html 与
+ * version.json 尚未对齐、或浏览器/壳的缓存不配合，避免进入无限刷新循环。
+ * 目标版本变化（再次发版）或冷却结束会继续尝试。
+ */
+function scheduleSilentReload(info: UpdateInfo): void {
+  if (typeof window === 'undefined') return;
+  if (silentReloadTimer !== null) return;
+
+  const target = info.reason === 'build-changed' ? `build:${info.build ?? ''}` : 'sw-waiting';
+  try {
+    const raw = window.sessionStorage.getItem(SILENT_RELOAD_GUARD_KEY);
+    if (raw) {
+      const prev = JSON.parse(raw) as Partial<SilentReloadGuard>;
+      if (prev.target === target && Date.now() - (prev.at ?? 0) < SILENT_RELOAD_COOLDOWN_MS) {
+        return;
+      }
+    }
+    window.sessionStorage.setItem(
+      SILENT_RELOAD_GUARD_KEY,
+      JSON.stringify({ target, at: Date.now() } satisfies SilentReloadGuard),
+    );
+  } catch {
+    /* sessionStorage 不可用（隐私模式等）时仍然执行本次静默更新 */
+  }
+
+  // 让当前调用栈里正在进行的 UI 更新先落地，再整页加载新构建
+  silentReloadTimer = window.setTimeout(() => {
+    silentReloadTimer = null;
+    applyUpdate();
+  }, SILENT_RELOAD_DELAY_MS);
+}
+
+/**
+ * 应用更新（立即刷新，已改为检测到新版本自动调用，不再依赖用户点提示条）。
  *
  * `controllerchange` 会触发 reload —— 必须防循环：用 `sessionStorage` 打标记，
  * 只 reload 一次（`W-W-07`）。
@@ -213,7 +270,8 @@ declare global {
 }
 
 /**
- * 定时拉 `/version.json` 跟内联的 `window.__CP_BUILD__` 比对。
+ * 定时拉 `/version.json` 跟内联的 `window.__CP_BUILD__` 比对；
+ * 发现构建号不同就通过 `emitUpdate` 静默自动刷新（不显示提示条）。
  *
  * 为什么不只靠 SW：
  *   · 壳内不注册 SW（`W-W-08`），这条是壳内**唯一**的更新发现手段

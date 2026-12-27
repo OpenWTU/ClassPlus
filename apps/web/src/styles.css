@@ -68,8 +68,8 @@
   --cp-sidebar-w-collapsed: 4.5rem; /* 72px */
   --cp-topbar-h: 3.5rem; /* 56px */
   --cp-bottombar-h: 3.75rem; /* 60px */
-  /* 新版本横幅高度：UpdatePrompt 显示时写到 <html>，AppShell 据此让位。
-     默认 0，横幅没出现时外壳行为和以前完全一致。 */
+  /* 历史新版本横幅占位：现改为静默自动刷新、不再有横幅；保留为 0 让
+     AppShell 现有 top/pt 偏移表达式继续有效，不改变布局。 */
   --cp-banner-h: 0px;
 }
 

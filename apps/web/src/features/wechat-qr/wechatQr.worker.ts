@@ -38,6 +38,8 @@ let framePtr = 0;
 let frameCap = 0;
 let frameCounter = 0;
 let tileCursor = 0;
+/** 多码同帧时轮换首码：qr-camera-scanner 每帧只投递 results[0] */
+let resultCursor = 0;
 
 const TILE_MODES = ['tl', 'tr', 'bl', 'br', 'center'] as const;
 type TileMode = (typeof TILE_MODES)[number];
@@ -204,6 +206,11 @@ Q.onmessage = async (event: MessageEvent) => {
       let results: Code[] = [];
       try {
         results = await decodeImage(message.image);
+        if (results.length > 1) {
+          const shift = resultCursor % results.length;
+          resultCursor += 1;
+          if (shift) results = [...results.slice(shift), ...results.slice(0, shift)];
+        }
       } catch {
         // 单帧解码失败不终止 worker，下一帧继续
         const maybeBitmap = message.image as ImageBitmap;

@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { cn } from '@/lib/cn';
+import { caps } from '@/lib/capability';
 
 export type ToastTone = 'default' | 'success' | 'error' | 'warning' | 'info';
 
@@ -30,11 +31,11 @@ export interface ToastApi {
 const ToastContext = createContext<ToastApi | null>(null);
 
 const TONE_STYLE: Record<ToastTone, string> = {
-  default: 'border-border',
-  success: 'border-success/40',
-  error: 'border-danger/40',
-  warning: 'border-warning/40',
-  info: 'border-accent/40',
+  default: 'border-border bg-surface',
+  success: 'border-success/50 bg-surface',
+  error: 'border-danger/50 bg-surface',
+  warning: 'border-warning/50 bg-surface',
+  info: 'border-accent/50 bg-surface',
 };
 
 const TONE_ICON: Record<ToastTone, ReactNode> = {
@@ -46,6 +47,36 @@ const TONE_ICON: Record<ToastTone, ReactNode> = {
 };
 
 let seq = 0;
+
+/** 把 toast 的 title/description 转成可交给原生浮层的一句话（字符串/数字） */
+function toastText(node: ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(toastText).join('');
+  return '';
+}
+
+function feedbackKind(tone: ToastTone): 'success' | 'info' | 'warning' | 'error' {
+  if (tone === 'success' || tone === 'error' || tone === 'warning') return tone;
+  return 'info';
+}
+
+/** 原生桥不可用（浏览器/旧 APK）时的振动兜底 */
+function vibrateFallback(kind: 'success' | 'info' | 'warning' | 'error'): void {
+  if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
+  try {
+    navigator.vibrate(
+      kind === 'success'
+        ? [38, 55, 38]
+        : kind === 'warning'
+          ? [90]
+          : kind === 'error'
+            ? [70, 50, 70]
+            : [30],
+    );
+  } catch {
+    /* 忽略浏览器限制 */
+  }
+}
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<ToastRecord[]>([]);
@@ -65,6 +96,22 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       seq += 1;
       const id = `toast-${seq}`;
       const record: ToastRecord = { id, ...options };
+      // 所有消息统一走原生反馈：原生扫码页开着时页内浮层+振动；否则原生振动，
+      // 网页浮窗仍由下面的 ToastProvider 渲染（覆盖浏览器与旧壳）。
+      const message = [toastText(options.title), toastText(options.description)]
+        .filter(Boolean)
+        .join(' · ')
+        .slice(0, 120);
+      if (message) {
+        const kind = feedbackKind(options.tone ?? 'default');
+        let handled = false;
+        try {
+          handled = caps.qr.feedback(kind, message);
+        } catch {
+          handled = false;
+        }
+        if (!handled) vibrateFallback(kind);
+      }
       setItems((prev) => [...prev.slice(-3), record]); // 最多同时 4 条
       const duration = options.duration ?? (options.tone === 'error' ? 6000 : 4000);
       if (duration > 0) {
@@ -104,14 +151,14 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             <div
               aria-live="polite"
               aria-atomic="false"
-              className="pointer-events-none fixed inset-x-3 top-3 z-[100] flex flex-col items-stretch gap-2 sm:inset-x-auto sm:right-4 sm:top-4 sm:w-[22rem]"
+              className="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top)+12px)] z-[130] flex flex-col items-center gap-2 px-4"
             >
               {items.map((item) => (
                 <div
                   key={item.id}
                   role="status"
                   className={cn(
-                    'pointer-events-auto flex animate-toast-in items-start gap-2.5 rounded-card border bg-surface px-3 py-2.5 shadow-pop',
+                    'pointer-events-auto flex w-full max-w-[min(92vw,28rem)] animate-toast-in items-start gap-2.5 rounded-2xl border px-4 py-3 shadow-pop',
                     TONE_STYLE[item.tone ?? 'default'],
                   )}
                 >

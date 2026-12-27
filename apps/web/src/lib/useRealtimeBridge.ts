@@ -15,11 +15,17 @@
 
 import { useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { useNavigate } from '@tanstack/react-router';
+import { useToast } from '@/components/ui/toast';
+import { useAuth } from '@/lib/auth';
 import { queryKeys } from '@/lib/query';
 import { realtime } from '@/lib/realtime';
 
 export function useRealtimeBridge(enabled: boolean): void {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const toast = useToast();
+  const { user } = useAuth();
 
   useEffect(() => {
     if (!enabled) return undefined;
@@ -54,6 +60,31 @@ export function useRealtimeBridge(enabled: boolean): void {
           void queryClient.invalidateQueries({ queryKey: ['activity'] });
           break;
 
+        case 'checkin.recorded': {
+          /**
+           * 班委扫了某位同学的个人反向码：班级内所有在线端会收到这条小事件，
+           * 只有 sno 等于当前登录用户的那一台手机才跳转活动页并显示已签到。
+           * 先失效相关查询，再跳转，保证详情/我的签到/todo 拉到的都是最新状态。
+           */
+          const activityId = typeof event.payload.activityId === 'string' ? event.payload.activityId : '';
+          const targetSno = typeof event.payload.sno === 'string' ? event.payload.sno : '';
+          if (!activityId || !targetSno || !user?.sno || targetSno !== user.sno) break;
+          // 只有被代签的学生本人手机需要刷新并跳转；其他同学的在线端直接忽略，
+          // 避免批量代签时全班客户端同时重拉活动详情造成请求风暴。
+          void queryClient.invalidateQueries({ queryKey: ['checkin'] });
+          void queryClient.invalidateQueries({ queryKey: ['activities'] });
+          void queryClient.invalidateQueries({ queryKey: ['todos'] });
+          void queryClient.invalidateQueries({ queryKey: ['activity', activityId] });
+          const action = event.payload.direction === 'out' ? '签退' : '签到';
+          const statusLabel =
+            typeof event.payload.statusLabel === 'string' && event.payload.statusLabel
+              ? event.payload.statusLabel
+              : undefined;
+          navigate({ to: '/checkin/$activityId', params: { activityId } });
+          toast.success(`班委已为你${action}`, statusLabel);
+          break;
+        }
+
         default:
           break;
       }
@@ -62,5 +93,5 @@ export function useRealtimeBridge(enabled: boolean): void {
     return () => {
       unsubscribe();
     };
-  }, [enabled, queryClient]);
+  }, [enabled, queryClient, navigate, toast, user?.sno]);
 }

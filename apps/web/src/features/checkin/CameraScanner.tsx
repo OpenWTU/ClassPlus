@@ -97,10 +97,13 @@ export function CameraScanner({ active, onDetect, onFailure, compact = false }: 
       if (cancelled || event.reqId !== reqId) return;
       if (event.type === 'result') {
         const texts = event.results;
-        const picked = texts.find((t) => parseQrPayload(t).token) ?? texts[0];
-        if (picked) {
+        // 同帧可能同时出现多张学生码：只优先发送有效签到码（全部），
+        // 无效码仅在整帧都没有有效码时抛给业务层做一次提示。
+        const valid = texts.filter((t) => parseQrPayload(t).token);
+        const picked = valid.length > 0 ? valid : texts.slice(0, 1);
+        if (picked.length > 0) {
           gotResult = true;
-          onDetectRef.current(picked);
+          for (const text of picked) onDetectRef.current(text);
         }
       } else if (event.type === 'closed') {
         setNativeClosed(!gotResult);

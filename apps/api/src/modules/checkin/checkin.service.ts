@@ -490,6 +490,9 @@ export class CheckinService {
       },
     });
     if (existing) {
+      if (scannedSno) {
+        this.notifyStudentCheckedIn(activity, targetSno, direction, existing.status, true);
+      }
       return { ...this.serializeRecord(existing), duplicated: true, phase, risks: [] as string[] };
     }
 
@@ -553,6 +556,9 @@ export class CheckinService {
           },
         });
         if (again) {
+          if (scannedSno) {
+            this.notifyStudentCheckedIn(activity, targetSno, direction, again.status, true);
+          }
           return { ...this.serializeRecord(again), duplicated: true, phase, risks: [] as string[] };
         }
       }
@@ -561,6 +567,10 @@ export class CheckinService {
 
     this.resettleIfClosed(activity);
     this.emitCount(activity);
+    // 班委扫学生个人码成功：实时通知学生端跳到活动页并显示已签到/已签退。
+    if (scannedSno) {
+      this.notifyStudentCheckedIn(activity, targetSno, direction, record.status, false);
+    }
 
     return { ...this.serializeRecord(record), duplicated: false, phase, risks };
   }
@@ -762,6 +772,31 @@ export class CheckinService {
    * 失败只吞掉不抛：重算失败不该让审批/改判本身失败，班委仍可在
    * 结算中心手动补。
    */
+  /**
+   * 通知被班委代扫的学生端：跳转到活动页并刷新签到状态。
+   *
+   * 走班级实时事件（payload 很小，只带目标 sno 与结果元数据）；
+   * 客户端按 `sno === 当前登录用户` 过滤，避免其他同学被误跳转。
+   * 只对 `reverse_qr` 生效（scannedSno 非空），普通自助签到不需要。
+   */
+  private notifyStudentCheckedIn(
+    activity: Pick<Activity, 'id' | 'title' | 'classCode'>,
+    sno: string,
+    direction: string,
+    status: string,
+    duplicated: boolean,
+  ): void {
+    this.realtime.publish(activity.classCode, 'checkin.recorded', {
+      activityId: String(activity.id),
+      activityTitle: activity.title,
+      sno,
+      direction,
+      status,
+      statusLabel: CHECKIN_STATUS_LABELS[status] ?? status,
+      duplicated,
+    });
+  }
+
   /**
    * 发一条到场计数（fire-and-forget）。
    *

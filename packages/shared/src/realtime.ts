@@ -30,6 +30,8 @@ export const REALTIME_EVENT_KINDS = [
   'checkin.count',
   'signup.waitlist.promoted',
   'todo.changed',
+  /** 班委扫学生个人码代签/代签退成功：客户端按 payload.sno 判断是否本人并跳转活动页 */
+  'checkin.recorded',
 ] as const;
 
 export type RealtimeEventKind = (typeof REALTIME_EVENT_KINDS)[number];

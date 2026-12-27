@@ -15,7 +15,6 @@ import { locate, type GeoPoint } from './geo';
 import { checkinKeys } from './keys';
 import { CHECKIN_STATUS_META, formatDateTime } from './meta';
 import { parseQrPayload } from './qr';
-import { emitScanFeedback } from './scanFeedback';
 import { clearScanLanding, resolveScanToken } from './scanLanding';
 import { riskLabels } from './riskMeta';
 import type { CheckinResult } from './types';
@@ -75,13 +74,15 @@ export function ScanCheckinDialog({
   const [autoError, setAutoError] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
   const submittedRef = useRef<string | null>(null);
+  const toastRef = useRef(toast);
+  toastRef.current = toast;
   /** 无效二维码/缺活动参数时的反馈节流，避免同一坏码每帧都振动 */
   const lastWarnAtRef = useRef(0);
   const warnScan = (message: string) => {
     const now = Date.now();
     if (now - lastWarnAtRef.current < 1800) return;
     lastWarnAtRef.current = now;
-    emitScanFeedback('warning', message);
+    toast.warning(message);
   };
 
   const mutation = useMutation({
@@ -108,10 +109,8 @@ export function ScanCheckinDialog({
       const when = formatDateTime(data.checkedAt);
       if (data.duplicated) {
         toast.info(`你已经${verb}过了`, `${data.statusLabel} · ${when}`);
-        emitScanFeedback('info', `已${verb}过 · ${data.statusLabel}`);
       } else {
         toast.success(`${verb}成功`, `${data.statusLabel} · ${when}`);
-        emitScanFeedback('success', `${verb}成功 · ${data.statusLabel}`);
       }
       onSuccess?.({
         activityId: vars.activityId,
@@ -122,7 +121,6 @@ export function ScanCheckinDialog({
     onError: (error) => {
       const text = errorMessage(error);
       toast.error(text);
-      emitScanFeedback('error', text);
       // 允许用户换一个 token 重试
       submittedRef.current = null;
       if (autoToken) setAutoError(text);
@@ -157,7 +155,7 @@ export function ScanCheckinDialog({
       const message = '二维码链接里没有活动信息，请重新扫描最新大屏二维码，或从活动详情页进入。';
       setCameraFailure({ kind: 'unknown', message });
       setAutoError(message);
-      emitScanFeedback('warning', '二维码里没有活动信息');
+      toastRef.current.warning('二维码里没有活动信息');
       return;
     }
     submittedRef.current = autoToken;
@@ -192,13 +190,11 @@ export function ScanCheckinDialog({
   const submitToken = (token: string) => {
     if (!token.trim()) {
       toast.error('请先输入二维码 token');
-      warnScan('请先输入二维码 token');
       return;
     }
     const targetId = activityId || manualActivityId;
     if (!targetId) {
       toast.error('请先选择活动');
-      warnScan('请先选择活动');
       return;
     }
     submittedRef.current = token;
@@ -207,6 +203,8 @@ export function ScanCheckinDialog({
 
   const handleDetect = (text: string) => {
     if (mutation.isPending || result) return;
+    // 多码同帧时只处理第一张有效个人码：已提交中的会话不重复提交
+    if (submittedRef.current) return;
     const parsed = parseQrPayload(text);
     if (!parsed.token) {
       setCameraFailure({
@@ -222,7 +220,7 @@ export function ScanCheckinDialog({
         kind: 'unknown',
         message: '二维码里没有活动信息，请从活动详情页进入扫码。',
       });
-      warnScan('二维码里没有活动信息');
+      toast.warning('二维码里没有活动信息');
       return;
     }
     if (submittedRef.current === parsed.token) return;

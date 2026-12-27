@@ -38,8 +38,8 @@ class NativeQrScanActivity : WeChatCameraScanActivity() {
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var lastTextsKey: String = ""
-    private var lastEmitAt: Long = 0L
+    private val activeTexts = mutableSetOf<String>()
+    private var lastScanAt: Long = 0L
     private var analyzeAfterThrottle: Runnable? = null
     private var feedbackView: TextView? = null
     private var feedbackHide: Runnable? = null
@@ -116,29 +116,40 @@ class NativeQrScanActivity : WeChatCameraScanActivity() {
     }
 
     override fun onScanResultCallback(result: AnalyzeResult<DecodeResult>) {
-        val texts = result.result.texts.filter { it.isNotBlank() }
+        val texts = result.result.texts.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         if (texts.isEmpty()) {
             cameraScan?.setAnalyzeImage(true)
             return
         }
-        val key = texts.joinToString("\n")
         val now = SystemClock.elapsedRealtime()
-        if (key != lastTextsKey || now - lastEmitAt >= 1200L) {
-            lastTextsKey = key
-            lastEmitAt = now
-            NativeQrScanHost.emitResults(texts)
+        val fresh: List<String>
+        synchronized(activeTexts) {
+            // 整屏码全部移开超过 800ms 再出现，视为新一轮（不会卡在“已见过”状态）
+            if (lastScanAt > 0L && now - lastScanAt > 800L) activeTexts.clear()
+            lastScanAt = now
+            fresh = texts.filter { it !in activeTexts }
+            activeTexts.clear()
+            activeTexts.addAll(texts)
         }
-        // 节流 220ms：给 JS/页面响应时间，也避免每帧重复回调
+        if (fresh.isEmpty()) {
+            // 同一批码仍在画面里：只继续识别，不重复回调/闪烁
+            cameraScan?.setAnalyzeImage(true)
+            return
+        }
+        // 同帧可同时出现多张学生码：一次把新出现的全部交给网页，班委页逐张入队。
+        NativeQrScanHost.emitResults(fresh)
+        // 节流 180ms：给 JS/页面响应时间，也避免每帧重复分析
         cameraScan?.setAnalyzeImage(false)
         analyzeAfterThrottle?.let { mainHandler.removeCallbacks(it) }
         val resume = Runnable {
             if (!isFinishing && !isDestroyed) cameraScan?.setAnalyzeImage(true)
         }
         analyzeAfterThrottle = resume
-        mainHandler.postDelayed(resume, 220L)
+        mainHandler.postDelayed(resume, 180L)
     }
 
     override fun onDestroy() {
+        synchronized(activeTexts) { activeTexts.clear() }
         analyzeAfterThrottle?.let { mainHandler.removeCallbacks(it) }
         feedbackHide?.let { mainHandler.removeCallbacks(it) }
         mainHandler.removeCallbacksAndMessages(null)

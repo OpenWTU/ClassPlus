@@ -613,6 +613,34 @@ class JsBridge(private val activity: MainActivity) {
         activity.runOnUiThread { block() }
     }
 
+    /* ==================================================================== 原生扫码 */
+
+    /**
+     * 拉起原生 WeChatQRCode 扫码页（BRIDGE_VERSION >= 3）。
+     *
+     * 相机权限/预览/手电/触摸缩放/生命周期由开源套件
+     * jenly1314/WeChatQRCode:wechat-qrcode-scanning 负责；结果通过 `qr` 事件回传。
+     * 返回 false 表示未信任页面或请求无效，网页继续走 Web WASM。
+     */
+    @JavascriptInterface
+    fun startQrScan(reqId: String?): Boolean {
+        if (!activity.isTrustedPage()) return false
+        val id = reqId?.trim().orEmpty()
+        if (id.isEmpty() || id.length > 80) return false
+        ui { activity.startNativeQrScan(id) }
+        return true
+    }
+
+    /** 关闭当前原生扫码页（网页弹窗关闭/组件卸载时调用）。 */
+    @JavascriptInterface
+    fun stopQrScan(reqId: String?): Boolean {
+        if (!activity.isTrustedPage()) return false
+        val id = reqId?.trim().orEmpty()
+        if (id.isEmpty()) return false
+        ui { activity.stopNativeQrScan(id) }
+        return true
+    }
+
     /**
      * 回调网页的异步结果。
      *

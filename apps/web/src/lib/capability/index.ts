@@ -45,6 +45,7 @@ import * as layoutCap from './caps/layout';
 import * as backCap from './caps/back';
 import * as miscCap from './caps/misc';
 import * as sessionCap from './caps/session';
+import * as qrCap from './caps/qr';
 
 /* -------------------------------------------------------------------------- */
 /* 门面                                                                        */
@@ -221,6 +222,16 @@ export const caps = {
     applyKeyboard: layoutCap.applyKeyboardVar,
   },
 
+  /* ---- 原生 WeChatQRCode 扫码（壳 BRIDGE_VERSION >= 3） ---- */
+  qr: {
+    get supported() {
+      return qrCap.nativeQrSupported();
+    },
+    start: qrCap.startNativeQrScan,
+    stop: qrCap.stopNativeQrScan,
+    onResult: qrCap.onNativeQrEvent,
+  },
+
   /* ---- 原生会话接管（后台轮询/通知的前提） ---- */
   session: {
     adopt: sessionCap.adoptSession,
@@ -251,6 +262,7 @@ export type { CameraDecision } from './caps/camera';
 export type { GeoGuidance } from './caps/geo';
 export type { NotifyState, CalendarState, UpdateCheck, DeviceInfo, AppInfo, SettingsTarget, OpenExternalResult, ShareOutcome } from './caps/misc';
 export type { AdoptResult } from './caps/session';
+export type { NativeQrEvent } from './caps/qr';
 
 /* -------------------------------------------------------------------------- */
 /* 启动时的初始化（main.tsx 调一次）                                           */

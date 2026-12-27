@@ -1,6 +1,6 @@
 {
   "name": "@classplus/web",
-  "version": "1.4.3",
+  "version": "1.5.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -17,8 +17,8 @@
     "@tanstack/react-query": "^5.64.1",
     "@tanstack/react-router": "^1.95.1",
     "clsx": "^2.1.1",
-    "html5-qrcode": "^2.3.8",
     "lucide-react": "^0.473.0",
+    "qr-camera-scanner": "0.3.0",
     "qrcode": "^1.5.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",

@@ -1,0 +1,34 @@
+{
+  "name": "classplus-wechat-qrcode-wasm",
+  "opencv": {
+    "tag": "5.1.0",
+    "commit": "e4f78fbcf1a773fbed69e14500e8b734963eb585"
+  },
+  "wechat_qrcode": "opencv_contrib 5.x commit eca97a4adb2fa32afc82478947d7f049fce57ee1 (ONNX detect+sr, vendored under Apache-2.0)",
+  "tools": {
+    "emsdk": "7.0.5",
+    "wrapper": "wq_wasm.cpp (adapted from PPKunOfficial/wechat-qrcode-wasm, Apache-2.0)"
+  },
+  "files": {
+    "wq.js": {
+      "bytes": 69787,
+      "sha256": "9273083ffdebb61ad820d357328a761a29a2ea5824fe8714d41098d49172fffc"
+    },
+    "wq.wasm": {
+      "bytes": 4566202,
+      "sha256": "49437c1f4c03bcb8b964a4225a98e0f98bf89f6f60f1d4a00479ec30ebd28809"
+    },
+    "models/detect.onnx": {
+      "bytes": 985788,
+      "sha256": "a533c75ec6866759eb28ff8cfb11d30b4887f838124a9ff4ac477e25ad6c7f9f"
+    },
+    "models/sr.onnx": {
+      "bytes": 26481,
+      "sha256": "50eb4f5cb2c3eb7f0baeef940a909bb0f8c421089cd4263e332b7ef6e3cb1342"
+    },
+    "models/LICENSE": {
+      "bytes": 20273,
+      "sha256": "f8549a71cfb8bfa34e6b7d6491fbfac8034673294e2fd80493389e460a496cb5"
+    }
+  }
+}

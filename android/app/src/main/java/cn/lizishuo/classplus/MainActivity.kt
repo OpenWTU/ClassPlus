@@ -40,6 +40,10 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import kotlinx.coroutines.launch
+import org.json.JSONObject
+import org.json.JSONArray
+import cn.lizishuo.classplus.qr.NativeQrScanHost
+import cn.lizishuo.classplus.qr.NativeQrScanActivity
 import java.io.File
 
 /**
@@ -135,6 +139,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private var pendingFilePick: PendingFilePick? = null
+
+    /** 原生 WeChatQRCode 扫码请求 id（BRIDGE_VERSION >= 3，结果走 `qr` 事件） */
+    private var pendingQrReqId: String? = null
+    /** 前一个扫码页还没 finish 时排队的新请求 */
+    private var pendingNextQrReqId: String? = null
 
     /**
      * 作废当前挂起的文件选择。
@@ -279,6 +288,73 @@ class MainActivity : AppCompatActivity() {
      * 回来时旧写法会永远收不到结果（界面卡在"选择中"），
      * Contract 版由系统重新投递。
      */
+    /**
+     * 原生 WeChatQRCode 扫码页的 ActivityResult。
+     *
+     * 扫码结果在页面仍打开时由 [NativeQrScanHost] 持续推送；这里只处理
+     * 页面关闭（用户点关闭/返回/取消）以及排队中的下一个请求。
+     */
+    private val askNativeQrScan = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { _ ->
+        val closed = pendingQrReqId
+        pendingQrReqId = null
+        if (closed != null) {
+            emitEvent("qr", JSONObject().apply {
+                put("reqId", closed)
+                put("type", "closed")
+                put("results", JSONArray())
+            })
+        }
+        val next = pendingNextQrReqId
+        pendingNextQrReqId = null
+        if (next != null) launchNativeQrScan(next)
+    }
+
+    /** 拉起原生扫码页。由 [JsBridge.startQrScan] 在 UI 线程调用。 */
+    fun startNativeQrScan(reqId: String) {
+        if (isFinishing || isDestroyed) return
+        if (pendingQrReqId != null) {
+            pendingNextQrReqId = if (pendingQrReqId == reqId) null else reqId
+            NativeQrScanActivity.finishCurrent()
+            return
+        }
+        launchNativeQrScan(reqId)
+    }
+
+    private fun launchNativeQrScan(reqId: String) {
+        pendingQrReqId = reqId
+        NativeQrScanHost.onResults = { texts ->
+            val arr = JSONArray()
+            texts.forEach { arr.put(it) }
+            emitEvent("qr", JSONObject().apply {
+                put("reqId", reqId)
+                put("type", "result")
+                put("results", arr)
+            })
+        }
+        try {
+            askNativeQrScan.launch(Intent(this, NativeQrScanActivity::class.java))
+        } catch (e: Exception) {
+            pendingQrReqId = null
+            NativeQrScanHost.onResults = null
+            emitEvent("qr", JSONObject().apply {
+                put("reqId", reqId)
+                put("type", "error")
+                put("results", JSONArray())
+                put("message", "原生扫码启动失败：${e.message ?: "未知错误"}")
+            })
+        }
+    }
+
+    /** 停止指定请求的原生扫码页。由 [JsBridge.stopQrScan] 在 UI 线程调用。 */
+    fun stopNativeQrScan(reqId: String) {
+        if (pendingNextQrReqId == reqId) pendingNextQrReqId = null
+        if (pendingQrReqId == reqId) {
+            NativeQrScanActivity.finishCurrent()
+        }
+    }
+
     private val askFile = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
@@ -818,6 +894,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        pendingNextQrReqId = null
+        pendingQrReqId = null
+        NativeQrScanHost.onResults = null
+
         mainHandler.removeCallbacks(updateCheckRunnable)
         if (::webView.isInitialized) {
             try {

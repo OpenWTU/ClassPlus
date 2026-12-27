@@ -6,3 +6,6 @@ keystore.properties
 build/
 app/build/
 local.properties
+
+# Kotlin incremental build cache
+.kotlin/

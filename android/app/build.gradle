@@ -28,8 +28,8 @@ def appPackage = (project.findProperty('appPackage') ?: 'cn.lizishuo.classplus')
  *   还会被判断为「有新版本」。
  *   1100 同时满足「高于 126」和「以后 1.1.x / 1.2.x 继续单调递增」。
  */
-def appVersionCode = (project.findProperty('appVersionCode') ?: '1403').toString().toInteger()
-def appVersionName = (project.findProperty('appVersionName') ?: '1.4.3').toString()
+def appVersionCode = (project.findProperty('appVersionCode') ?: '1500').toString().toInteger()
+def appVersionName = (project.findProperty('appVersionName') ?: '1.5.0').toString()
 
 /*
  * 对外域名（唯一配置点）：
@@ -86,6 +86,9 @@ android {
         targetSdk 37
         versionCode appVersionCode
         versionName appVersionName
+        ndk {
+            abiFilters 'arm64-v8a', 'armeabi-v7a'
+        }
         resourceConfigurations += ['zh', 'en']
         manifestPlaceholders = [appHost: appHost]
         buildConfigField 'String', 'BASE_URL', "\"${appBaseUrl}\""
@@ -94,7 +97,7 @@ android {
          * 桥契约版本。网页用 `bridgeVersion() >= 1 && isTrusted()` 判定
          * "这是不是一个可信的新壳"。加方法时 +1，删/改语义时才需要网页配合。
          */
-        buildConfigField 'int', 'BRIDGE_VERSION', '2'
+        buildConfigField 'int', 'BRIDGE_VERSION', '3'
     }
 
     if (keystoreProps['storeFile']) {
@@ -159,6 +162,19 @@ dependencies {
       所以用不了 `lightColorScheme()`。显式声明一次把它拉进编译期。
     */
     implementation 'androidx.compose.material3:material3:1.0.0'
+    /*
+     * 原生扫码：完整开源套件 jenly1314/WeChatQRCode 2.6.0（Apache-2.0）
+     *   - wechat-qrcode-scanning: WeChatCameraScanActivity + WeChatScanningAnalyzer
+     *   - wechat-qrcode: WeChatQRCodeDetector（OpenCV WeChatQRCode 封装）
+     *   - camera-scan（传递依赖）: CameraX 预览/权限/生命周期/手电/触摸缩放/设备选择
+     *   - opencv + ABI 包: 官方 OpenCV 4.12.0 + wechat_qrcode Java/JNI
+     * 不再手写 CameraX 扫码页或自编译 Android AAR。
+     */
+    implementation 'com.github.jenly1314.WeChatQRCode:wechat-qrcode-scanning:2.6.0'
+    implementation 'com.github.jenly1314.WeChatQRCode:wechat-qrcode:2.6.0'
+    implementation 'com.github.jenly1314.WeChatQRCode:opencv:2.6.0'
+    implementation 'com.github.jenly1314.WeChatQRCode:opencv-armv64:2.6.0'
+    implementation 'com.github.jenly1314.WeChatQRCode:opencv-armv7a:2.6.0'
     // JVM 单元测试（不依赖 Android 真机/模拟器）
     testImplementation 'junit:junit:4.13.2'
 }

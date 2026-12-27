@@ -56,3 +56,14 @@
 
 # 5. 保留堆栈行号与文件名便于线上崩溃排查
 -keepattributes SourceFile, LineNumberTable
+
+
+# 6. 原生 WeChatQRCode 扫码套件（JNI/反射绑定，R8 不得裁掉）
+-keep class org.opencv.** { *; }
+-keep class com.king.opencv.** { *; }
+-keep class com.king.wechat.qrcode.** { *; }
+-keep class com.king.camera.scan.** { *; }
+-keep class com.king.view.viewfinderview.** { *; }
+-keep class androidx.camera.** { *; }
+-dontwarn org.opencv.**
+-dontwarn com.king.logx.**

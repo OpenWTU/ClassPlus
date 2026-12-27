@@ -50,6 +50,7 @@ await esbuild.build({
       export { windowsOf, checkoutOpenAt, credentialBlock, selfCheckinBlock, describeCheckinError } from './src/features/checkin/selfCheckin';
       export { derivePhase } from './src/features/checkin/meta';
       export { parseScanParams, parseScanFromReturnPath, sanitizeReturnPath, isScanTicketToken } from './src/features/checkin/scanLandingPure';
+      export { SCAN_MODES, scanRegion, quadrantTilesCover } from './src/features/checkin/scanGeometry';
     `,
     resolveDir: here,
     loader: 'ts',
@@ -151,6 +152,27 @@ t('登录回跳只允许站内路径，扫码回跳能解析出落地参数', ()
   assert.equal(mod.parseScanFromReturnPath('/score?a=245&t=AbCd1234'), null);
   assert.equal(mod.isScanTicketToken('st1_AbCd1234'), true);
   assert.equal(mod.isScanTicketToken('AbCd1234'), false);
+});
+
+t('扫码多尺度区域：不要求居中，2×2 重叠分块覆盖整幅画面（任意角落/位置）', () => {
+  for (const [w, h] of [[1280, 720], [1920, 1080], [640, 480], [720, 1280]]) {
+    assert.equal(mod.quadrantTilesCover(w, h), true, `${w}x${h} 四块必须全屏覆盖`);
+    for (const mode of mod.SCAN_MODES) {
+      const r = mod.scanRegion(mode, w, h);
+      assert.ok(r.sx >= 0 && r.sy >= 0 && r.sx + r.sw <= w && r.sy + r.sh <= h, `${mode} 越界`);
+      assert.ok(r.outW >= 2 && r.outH >= 2);
+      if (mode === 'full') assert.ok(Math.max(r.outW, r.outH) <= 1920);
+      else assert.ok(Math.max(r.outW, r.outH) <= 1400);
+    }
+    // 很小的二维码在四角/边缘时必须落入分块，且分块会被放大采样
+    const corner = mod.scanRegion('tl', w, h);
+    assert.ok(corner.outW >= corner.sw && corner.outH >= corner.sh);
+  }
+  const full = mod.scanRegion('full', 1920, 1080);
+  assert.equal(full.outW, 1920);
+  const small = mod.scanRegion('center', 1920, 1080);
+  assert.equal(small.sw, 960);
+  assert.ok(small.outW > small.sw, '中央 50% 必须放大后再解码');
 });
 
 rmSync(tmp, { recursive: true, force: true });

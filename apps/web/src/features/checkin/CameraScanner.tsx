@@ -1,10 +1,8 @@
 import { CameraOff, LoaderCircle, Minus, Plus, Zap, ZapOff } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { nextCamera, rankRearCameras, type CameraCandidate } from './camera-select';
-import type {
-  DecodeHintType as ZxingDecodeHintType,
-  MultiFormatReader as ZxingMultiFormatReader,
-} from '@zxing/library';
+import { SCAN_MODES, scanRegion } from './scanGeometry';
+import zxingWasmUrl from 'zxing-wasm/reader/zxing_reader.wasm?url';
 
 /** 原生 BarcodeDetector 的最小类型（TS DOM lib 尚未内置） */
 interface NativeBarcodeDetector {
@@ -198,11 +196,8 @@ export function CameraScanner({ active, onDetect, onFailure, compact = false }: 
             {
               // 高分辨率独立解码循环（见下方 effect）负责主识别；html5-qrcode 低分辨率兜底即可
               fps: 8,
-              // 取景框按容器自适应，留出边距，别贴着边缘（边缘畸变大，解码率低）
-              qrbox: (w: number, h: number) => {
-                const edge = Math.floor(Math.min(w, h) * 0.68);
-                return { width: edge, height: edge };
-              },
+              // 兜底解码也扫整个取景画面（二维码可在任意位置，不一定居中）
+              qrbox: (w: number, h: number) => ({ width: w, height: h }),
               aspectRatio: 1,
               // 允许画幅翻转：部分安卓机后置也有镜像模式，关掉反而扫不到
               disableFlip: false,
@@ -398,72 +393,49 @@ export function CameraScanner({ active, onDetect, onFailure, compact = false }: 
     };
   }, [active, containerId]);
 
-  /* ------------------------------------------------------- 高分辨率独立解码 */
+  /* ------------------------------------------------------- 全画面多尺度解码 */
 
   /**
-   * html5-qrcode 的扫描画布按取景框 CSS 尺寸（手机上约 240px）创建，1080p 画面
-   * 被重采样到 240px 后，小二维码只剩十几个像素，斜一点更认不出来。
+   * 全画面 + 分块多尺度 + 透视鲁棒解码。
    *
-   * 这里直接读原生分辨率的 <video>，在多尺度中央区域上独立解码：
-   *  - 支持 BarcodeDetector（Android Chrome/WebView）时用系统 ML 检测，抗倾斜/小码最强；
-   *  - 否则按需加载 ZXing（TRY_HARDER）在原生分辨率上解码（iOS / 微信 X5 等）；
-   *  - 72% / 50%（小码再放大采样）/ 90%（稍偏的码）三轮轮换；
-   *  - html5-qrcode 自己的低分辨率解码保留兜底，识别到任一结果都会走 onDetect。
+   * 不再要求二维码居中，也不再只裁剪中央区域：
+   *  - 每一轮先把**整个画面**画到高分辨率画布（最长边 1920），支持任意位置；
+   *  - Android 原生 BarcodeDetector（ML）全画面检测，抗倾斜/透视/远近；
+   *  - 同时按需加载开源 **zxing-wasm**（ZXing-C++ WASM），开启 TRY_HARDER/
+   *    tryRotate/tryInvert/tryDenoise，并对 2×2 重叠分块 + 中央放大做多尺度扫描：
+   *    · 大码、任意角落 → 全画面一轮命中
+   *    · 小码、远处 → 重叠分块/中央裁切放大到 1400px 再解（像素采样更充分）
+   *    · 斜着、拉伸、透视、反光/低对比 → ZXing-C++ 2D 定位 + ML/多二值化
+   *  - html5-qrcode 自身改扫全帧，作为 WASM 未加载/失败时的最后兜底。
    */
   useEffect(() => {
     if (!active) return;
     let stopped = false;
     let timer: number | undefined;
-    let detector: NativeBarcodeDetector | null = null;
-    let reader: ZxingMultiFormatReader | null = null;
-    let zxing: typeof import('@zxing/library') | null = null;
-    let initPromise: Promise<void> | null = null;
-    let nativeFailed = false;
-    let detectorErrors = 0;
+    let wasmDelay: number | undefined;
+
+    let nativeDetector: NativeBarcodeDetector | null = null;
+    let nativeInit: Promise<void> | null = null;
+    let nativeReady = false;
+
+    let wasm: typeof import('zxing-wasm/reader') | null = null;
+    let wasmInit: Promise<void> | null = null;
+    let wasmFailed = false;
+
     let lastValue = '';
     let lastAt = 0;
     let tick = 0;
+    let wasmTick = 0;
     let busy = false;
 
-    const canvas = document.createElement('canvas');
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-
-    const initDecoder = () => {
-      if (initPromise) return initPromise;
-      initPromise = (async () => {
-        if (!nativeFailed) {
-          const Ctor = (window as unknown as { BarcodeDetector?: NativeBarcodeDetectorCtor }).BarcodeDetector;
-          if (Ctor) {
-            try {
-              const formats = await Ctor.getSupportedFormats?.();
-              if (!formats || formats.includes('qr_code')) {
-                detector = new Ctor({ formats: ['qr_code'] });
-                return;
-              }
-            } catch {
-              /* 原生构造失败，降级 ZXing */
-            }
-          }
-        }
-        try {
-          const mod = await import('@zxing/library');
-          const hints = new Map<ZxingDecodeHintType, unknown>();
-          hints.set(mod.DecodeHintType.TRY_HARDER, true);
-          hints.set(mod.DecodeHintType.POSSIBLE_FORMATS, [mod.BarcodeFormat.QR_CODE]);
-          const r = new mod.MultiFormatReader();
-          r.setHints(hints);
-          zxing = mod;
-          reader = r;
-        } catch {
-          /* 两种解码器都没起来：交给 html5-qrcode 内置解码兜底 */
-        }
-      })();
-      return initPromise;
-    };
+    const fullCanvas = document.createElement('canvas');
+    const fullCtx = fullCanvas.getContext('2d', { willReadFrequently: true });
+    /** 分块/中央裁切单独用一张画布，避免覆盖全画面让原生检测也重复读取 */
+    const tileCanvas = document.createElement('canvas');
+    const tileCtx = tileCanvas.getContext('2d', { willReadFrequently: true });
 
     const emit = (text: string) => {
       const now = Date.now();
-      // 高分辨率先识别到也刷新「卡住换摄像头」计时器
       lastHitRef.current = now;
       if (text === lastValue && now - lastAt < 1000) return;
       lastValue = text;
@@ -471,10 +443,100 @@ export function CameraScanner({ active, onDetect, onFailure, compact = false }: 
       detectRef.current(text);
     };
 
+    const initNative = () => {
+      if (nativeInit) return nativeInit;
+      nativeInit = (async () => {
+        const Ctor = (window as unknown as { BarcodeDetector?: NativeBarcodeDetectorCtor }).BarcodeDetector;
+        if (!Ctor) return;
+        try {
+          const formats = await Ctor.getSupportedFormats?.();
+          if (!formats || formats.includes('qr_code')) {
+            nativeDetector = new Ctor({ formats: ['qr_code'] });
+          }
+        } catch {
+          nativeDetector = null;
+        }
+      })().finally(() => {
+        nativeReady = true;
+      });
+      return nativeInit;
+    };
+
+    /**
+     * 加载自托管 WASM（`?url` 资源，不走境外 CDN）。
+     * 原生检测可用时也延迟加载：原生先兜底，遇到极小/歪斜码再升级到 ZXing-C++。
+     */
+    const initWasm = () => {
+      if (wasmInit || wasmFailed) return wasmInit ?? Promise.resolve();
+      wasmInit = (async () => {
+        try {
+          const mod = await import('zxing-wasm/reader');
+          // 必须先配置 locateFile，再第一次 readBarcodes 触发实例化
+          mod.prepareZXingModule({
+            fireImmediately: false,
+            overrides: {
+              locateFile: (path, prefix) => (path.endsWith('.wasm') ? zxingWasmUrl : prefix + path),
+            },
+          });
+          wasm = mod;
+        } catch {
+          wasmFailed = true;
+        }
+      })();
+      return wasmInit;
+    };
+
+    void initNative().then(() => {
+      if (stopped) return;
+      if (!nativeDetector) {
+        void initWasm();
+      } else {
+        // 给原生检测 400ms 先机会；若二维码很难认，再加载 WASM 做分块多尺度
+        wasmDelay = window.setTimeout(() => {
+          if (!stopped) void initWasm();
+        }, 400);
+      }
+    });
+
     const schedule = (ms: number) => {
       if (stopped) return;
       timer = window.setTimeout(() => void run(), ms);
     };
+
+    const drawRegion = (
+      video: HTMLVideoElement,
+      target: HTMLCanvasElement,
+      targetCtx: CanvasRenderingContext2D,
+      mode: import('./scanGeometry').ScanMode,
+    ): boolean => {
+      const region = scanRegion(mode, video.videoWidth, video.videoHeight);
+      if (target.width !== region.outW || target.height !== region.outH) {
+        target.width = region.outW;
+        target.height = region.outH;
+      }
+      targetCtx.imageSmoothingEnabled = true;
+      targetCtx.imageSmoothingQuality = 'high';
+      targetCtx.drawImage(
+        video,
+        region.sx,
+        region.sy,
+        region.sw,
+        region.sh,
+        0,
+        0,
+        region.outW,
+        region.outH,
+      );
+      return true;
+    };
+
+    const drawFullFrame = (video: HTMLVideoElement): boolean =>
+      Boolean(fullCtx) && drawRegion(video, fullCanvas, fullCtx!, 'full');
+
+    const drawTile = (
+      video: HTMLVideoElement,
+      mode: 'center' | 'tl' | 'tr' | 'bl' | 'br',
+    ): boolean => Boolean(tileCtx) && drawRegion(video, tileCanvas, tileCtx!, mode);
 
     const run = async () => {
       if (stopped || busy) return;
@@ -487,75 +549,83 @@ export function CameraScanner({ active, onDetect, onFailure, compact = false }: 
         if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
           return;
         }
-        if (!detector && !reader) {
-          await initDecoder();
+        if (!nativeDetector && !wasm) {
+          // 解码器尚未初始化：nativeReady 后仍无原生、且 WASM 失败则停，交 html5 兜底
+          if (nativeReady && wasmFailed) {
+            available = false;
+            return;
+          }
+          await initNative();
+          if (!nativeDetector && !wasmInit) void initWasm();
+          if (stopped) return;
+          if (!nativeDetector && !wasm) return;
         }
-        if (stopped) return;
-        if (!detector && !reader) {
+        if (!fullCtx) {
           available = false;
           return;
         }
-        if (!ctx) {
-          available = false;
-          return;
-        }
-
-        const vw = video.videoWidth;
-        const vh = video.videoHeight;
-        const minSide = Math.min(vw, vh);
-        const ratio = [0.72, 0.5, 0.9][tick % 3] ?? 0.72;
-        tick += 1;
-        const srcSide = Math.max(2, Math.floor(minSide * ratio));
-        const sx = Math.max(0, Math.floor((vw - srcSide) / 2));
-        const sy = Math.max(0, Math.floor((vh - srcSide) / 2));
-        // 50% 中央裁切时做双线性放大（小码模块更有机会被识别），其它保持原生分辨率
-        const out =
-          ratio <= 0.5
-            ? Math.min(1100, Math.max(760, srcSide * 2))
-            : Math.min(1280, srcSide);
-        if (canvas.width !== out || canvas.height !== out) {
-          canvas.width = out;
-          canvas.height = out;
-        }
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(video, sx, sy, srcSide, srcSide, 0, 0, out, out);
 
         let text = '';
-        if (detector) {
+
+        /* ① 全画面（任意位置）→ 原生 BarcodeDetector 每轮都跑，速度快、ML 抗透视 */
+        if (drawFullFrame(video) && nativeDetector) {
           try {
-            const results = await detector.detect(canvas);
+            const results = await nativeDetector.detect(fullCanvas);
             text = results.map((r) => r.rawValue ?? '').find(Boolean) ?? '';
-            detectorErrors = 0;
           } catch {
-            detectorErrors += 1;
-            // 个别环境声明支持但 detect(canvas) 持续抛错 → 三条后切 ZXing
-            if (detectorErrors >= 3) {
-              detector = null;
-              nativeFailed = true;
-              initPromise = null;
-            }
-          }
-        } else if (reader && zxing) {
-          try {
-            const source = new zxing.HTMLCanvasElementLuminanceSource(canvas, true);
-            const bitmap = new zxing.BinaryBitmap(new zxing.HybridBinarizer(source));
-            text = reader.decodeWithState(bitmap).getText();
-          } catch {
-            /* NotFoundException：这一帧没找到码，属于正常 */
+            /* 单帧失败忽略，下一轮再试 */
           }
         }
+
+        /* ② zxing-wasm：原生没命中 / 原生不可用时，全画面与分块多尺度轮换 */
+        const tryWasm = Boolean(wasm) && !text && (!nativeDetector || tick % 2 === 0);
+        tick += 1;
+        if (tryWasm && wasm) {
+          const mode = SCAN_MODES[wasmTick % SCAN_MODES.length] ?? 'full';
+          wasmTick += 1;
+
+          let sourceCanvas = fullCanvas;
+          let sourceCtx = fullCtx;
+          if (mode !== 'full') {
+            if (!drawTile(video, mode) || !tileCtx) {
+              sourceCanvas = fullCanvas;
+            } else {
+              sourceCanvas = tileCanvas;
+              sourceCtx = tileCtx;
+            }
+          }
+          try {
+            const imageData = sourceCtx.getImageData(0, 0, sourceCanvas.width, sourceCanvas.height);
+            const results = await wasm.readBarcodes(imageData, {
+              formats: ['QRCode'],
+              tryHarder: true,
+              tryRotate: true,
+              tryInvert: true,
+              // 全画面才做内部降采样（大码）；分块/中央已经放大，再降采样反而丢小码
+              tryDownscale: mode === 'full',
+              tryDenoise: true,
+              maxNumberOfSymbols: 1,
+              // 亮/暗两种二值化交替：投影反光、低对比、斜拍各有擅长
+              binarizer: wasmTick % 2 === 0 ? 'LocalAverage' : 'GlobalHistogram',
+            });
+            text = results.find((r) => r.isValid && r.text)?.text ?? '';
+          } catch {
+            /* 没识别到属于常态 */
+          }
+        }
+
         if (!stopped && text) emit(text);
       } finally {
         busy = false;
-        if (!stopped && available) schedule(detector ? 72 : 105);
+        if (!stopped && available) schedule(wasm && !nativeDetector ? 80 : 70);
       }
     };
 
-    schedule(120);
+    schedule(90);
     return () => {
       stopped = true;
       if (timer !== undefined) window.clearTimeout(timer);
+      if (wasmDelay !== undefined) window.clearTimeout(wasmDelay);
     };
   }, [active, containerId]);
 
@@ -687,9 +757,12 @@ export function CameraScanner({ active, onDetect, onFailure, compact = false }: 
         style={softZoom > 1 ? { ['--cp-soft-zoom' as string]: String(softZoom) } : undefined}
       />
 
-      {/* 取景辅助框：纯装饰，压在上面 */}
-      <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-        <div className="size-[68%] rounded-[16px] border-2 border-white/70 shadow-[0_0_0_9999px_rgba(0,0,0,0.22)]" />
+      {/* 四角取景提示：整块画面都可扫（不再只认中央框） */}
+      <div className="pointer-events-none absolute inset-3" aria-hidden>
+        <span className="absolute left-0 top-0 size-6 rounded-tl-[10px] border-l-2 border-t-2 border-white/80" />
+        <span className="absolute right-0 top-0 size-6 rounded-tr-[10px] border-r-2 border-t-2 border-white/80" />
+        <span className="absolute bottom-0 left-0 size-6 rounded-bl-[10px] border-b-2 border-l-2 border-white/80" />
+        <span className="absolute bottom-0 right-0 size-6 rounded-br-[10px] border-b-2 border-r-2 border-white/80" />
       </div>
 
       {/* 缩放 + 手电 */}
@@ -778,7 +851,7 @@ export function CameraScanner({ active, onDetect, onFailure, compact = false }: 
 
       <div className="absolute inset-x-0 bottom-0 flex items-center justify-center gap-1.5 bg-black/45 py-1.5 text-[11px] text-white">
         <LoaderCircle className="size-3 animate-cp-spin" aria-hidden />
-        {hasZoom ? '对准二维码 · 双指可缩放' : '对准大屏上的活动二维码'}
+        {hasZoom ? '二维码在画面内即可 · 双指可缩放' : '二维码在画面内即可，斜着/远处也能扫'}
       </div>
     </div>
   );

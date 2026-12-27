@@ -43,6 +43,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.json.JSONArray
 import cn.lizishuo.classplus.qr.NativeQrScanHost
+import cn.lizishuo.classplus.qr.NativeScanFeedback
 import cn.lizishuo.classplus.qr.NativeQrScanActivity
 import java.io.File
 
@@ -288,6 +289,15 @@ class MainActivity : AppCompatActivity() {
      * 回来时旧写法会永远收不到结果（界面卡在"选择中"），
      * Contract 版由系统重新投递。
      */
+    /**
+     * 扫码结果反馈：原生扫码页仍打开时在页内显示浮层并振动；
+     * 页面已关闭（个人扫码成功后回到网页）时原生振动，浮窗由网页显示。
+     */
+    fun showNativeScanFeedback(kind: String, message: String) {
+        val handled = NativeQrScanHost.onFeedback?.invoke(kind, message) == true
+        if (!handled) NativeScanFeedback.vibrate(this, kind)
+    }
+
     /**
      * 原生 WeChatQRCode 扫码页的 ActivityResult。
      *
@@ -897,6 +907,7 @@ class MainActivity : AppCompatActivity() {
         pendingNextQrReqId = null
         pendingQrReqId = null
         NativeQrScanHost.onResults = null
+        NativeQrScanHost.onFeedback = null
 
         mainHandler.removeCallbacks(updateCheckRunnable)
         if (::webView.isInitialized) {

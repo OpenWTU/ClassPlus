@@ -8,6 +8,8 @@
 import { callBool, callSync, bridge } from '../bridge';
 import { onNative } from '../events';
 
+export type NativeScanFeedbackKind = 'success' | 'info' | 'warning' | 'error';
+
 export interface NativeQrEvent {
   reqId: string;
   type: 'result' | 'closed' | 'error';
@@ -56,4 +58,18 @@ export function onNativeQrEvent(handler: (event: NativeQrEvent) => void): () => 
       message: typeof data.message === 'string' ? data.message : undefined,
     });
   });
+}
+
+
+/**
+ * 原生扫码结果反馈（BRIDGE_VERSION >= 4）。
+ * 原生扫码页打开时在页内显示浮层并振动；页面已关闭时原生仅振动，浮窗由网页显示。
+ * 返回 false 表示旧壳/浏览器未处理，调用方自行兜底。
+ */
+export function sendNativeQrFeedback(kind: NativeScanFeedbackKind, message: string): boolean {
+  const b = bridge();
+  if (!b) return false;
+  const version = Number(callSync<number>('bridgeVersion', 0));
+  if (version < 4 || typeof b.qrFeedback !== 'function') return false;
+  return callBool('qrFeedback', kind, message);
 }

@@ -34,6 +34,29 @@
         android:textSize="21sp" />
 
 
+    <!-- 扫码成功/错误反馈浮窗：原生扫码页盖在 WebView 上时，网页 Toast 不可见 -->
+    <TextView
+        android:id="@+id/native_qr_feedback"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginStart="22dp"
+        android:layout_marginTop="112dp"
+        android:layout_marginEnd="22dp"
+        android:gravity="center"
+        android:maxWidth="310dp"
+        android:paddingLeft="22dp"
+        android:paddingTop="13dp"
+        android:paddingRight="22dp"
+        android:paddingBottom="13dp"
+        android:shadowColor="#99000000"
+        android:shadowDy="2"
+        android:shadowRadius="5"
+        android:textColor="#FFFFFF"
+        android:textSize="17sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"

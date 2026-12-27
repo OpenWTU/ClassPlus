@@ -28,8 +28,8 @@ def appPackage = (project.findProperty('appPackage') ?: 'cn.lizishuo.classplus')
  *   还会被判断为「有新版本」。
  *   1100 同时满足「高于 126」和「以后 1.1.x / 1.2.x 继续单调递增」。
  */
-def appVersionCode = (project.findProperty('appVersionCode') ?: '1501').toString().toInteger()
-def appVersionName = (project.findProperty('appVersionName') ?: '1.5.1').toString()
+def appVersionCode = (project.findProperty('appVersionCode') ?: '1502').toString().toInteger()
+def appVersionName = (project.findProperty('appVersionName') ?: '1.5.2').toString()
 
 /*
  * 对外域名（唯一配置点）：
@@ -97,7 +97,7 @@ android {
          * 桥契约版本。网页用 `bridgeVersion() >= 1 && isTrusted()` 判定
          * "这是不是一个可信的新壳"。加方法时 +1，删/改语义时才需要网页配合。
          */
-        buildConfigField 'int', 'BRIDGE_VERSION', '3'
+        buildConfigField 'int', 'BRIDGE_VERSION', '4'
     }
 
     if (keystoreProps['storeFile']) {

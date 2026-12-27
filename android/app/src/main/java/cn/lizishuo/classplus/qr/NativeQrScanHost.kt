@@ -11,6 +11,13 @@ object NativeQrScanHost {
     @Volatile
     var onResults: ((List<String>) -> Unit)? = null
 
+    /**
+     * 原生扫码页还开着时的结果反馈（浮层 + 振动）。
+     * 返回 true 表示扫码页已消费；false 交由 MainActivity 兜底振动。
+     */
+    @Volatile
+    var onFeedback: ((String, String) -> Boolean)? = null
+
     fun emitResults(texts: List<String>) {
         if (texts.isEmpty()) return
         onResults?.invoke(texts)

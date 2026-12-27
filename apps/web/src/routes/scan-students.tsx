@@ -34,6 +34,7 @@ import type { GeoFailure, GeoPoint } from '@/features/checkin/geo';
 import { checkinKeys } from '@/features/checkin/keys';
 import { formatTimeOfDay } from '@/features/checkin/meta';
 import { parseQrPayload } from '@/features/checkin/qr';
+import { emitScanFeedback } from '@/features/checkin/scanFeedback';
 import { reverseCodeApi, reverseErrorCopy } from '@/features/checkin/reverseCode';
 import type { CheckinDirection } from '@/features/checkin/types';
 import { errorMessage } from '@/lib/api';
@@ -73,14 +74,6 @@ function readPresetActivityId(): string {
     }
   }
   return trimmed;
-}
-
-function vibrate() {
-  try {
-    navigator.vibrate?.(24);
-  } catch {
-    /* ignore */
-  }
 }
 
 const DIRECTION_OPTIONS: { value: CheckinDirection; label: string; hint: string }[] = [
@@ -169,6 +162,7 @@ export function ScanStudentsPage() {
   const queueRef = useRef<QueueItem[]>([]);
   const drainingRef = useRef(false);
   const seenRef = useRef(new Map<string, number>());
+  const lastWarnAtRef = useRef(0);
 
   useEffect(() => {
     setRecords([]);
@@ -244,23 +238,26 @@ export function ScanStudentsPage() {
           });
           setLastError(null);
         }
+        const person = result.displayName || result.personSno || '同学';
         if (result.duplicated) {
           toast.info(
             `${result.displayName} 已${action}过`,
             `${result.statusLabel} · ${formatTimeOfDay(result.checkedAt)}`,
           );
+          emitScanFeedback('info', `${person} 已${action}过`);
         } else {
           toast.success(
             `${result.displayName} 已${action}`,
             `${result.statusLabel} · ${formatTimeOfDay(result.checkedAt)}`,
           );
+          emitScanFeedback('success', `${person} ${action}成功`);
         }
-        vibrate();
         scheduleRefresh(item.activityId);
       } catch (error) {
         const copy = reverseErrorCopy(error);
         if (activityIdRef.current === item.activityId) setLastError(copy.title);
         toast.error(copy.title, copy.description);
+        emitScanFeedback('error', copy.title);
       }
     },
     [scheduleRefresh, toast],
@@ -283,6 +280,13 @@ export function ScanStudentsPage() {
     }
   }, [handleOne]);
 
+  const warnScan = useCallback((message: string) => {
+    const now = Date.now();
+    if (now - lastWarnAtRef.current < 1800) return;
+    lastWarnAtRef.current = now;
+    emitScanFeedback('warning', message);
+  }, []);
+
   const enqueue = useCallback(
     (item: QueueItem) => {
       if (queueRef.current.length >= QUEUE_LIMIT) return;
@@ -297,11 +301,15 @@ export function ScanStudentsPage() {
     (text: string) => {
       const parsed = parseQrPayload(text);
       const token = parsed.token;
-      if (!token) return;
+      if (!token) {
+        warnScan('识别到的内容不是签到码');
+        return;
+      }
 
       const targetId = activityIdRef.current || parsed.activityId || '';
       if (!targetId) {
         toast.warning('请先选择一个进行中的活动');
+        warnScan('请先选择一个进行中的活动');
         return;
       }
 
@@ -313,13 +321,14 @@ export function ScanStudentsPage() {
 
       enqueue({ token, activityId: targetId, direction: directionRef.current });
     },
-    [enqueue, toast],
+    [enqueue, toast, warnScan],
   );
 
   const submitManual = useCallback(() => {
     const raw = manualToken.trim();
     if (!raw) {
       toast.error('请先粘贴学生码文本');
+      warnScan('请先粘贴学生码文本');
       return;
     }
     const parsed = parseQrPayload(raw);
@@ -327,12 +336,13 @@ export function ScanStudentsPage() {
     const targetId = activityIdRef.current || parsed.activityId || '';
     if (!targetId) {
       toast.error('请先选择活动');
+      warnScan('请先选择活动');
       return;
     }
     seenRef.current.set(token, Date.now());
     enqueue({ token, activityId: targetId, direction: directionRef.current });
     setManualToken('');
-  }, [enqueue, manualToken, toast]);
+  }, [enqueue, manualToken, toast, warnScan]);
 
   const cameraActive = Boolean(activity) && !cameraFailure;
   const directionHint =

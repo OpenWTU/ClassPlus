@@ -641,6 +641,25 @@ class JsBridge(private val activity: MainActivity) {
         return true
     }
 
+    /* ==================================================================== 扫码反馈 */
+
+    /**
+     * 扫码结果反馈（BRIDGE_VERSION >= 4）：原生扫码页打开时显示页内浮层并振动，
+     * 关闭时由 MainActivity 振动；页面自身同时显示 Web 浮窗（个人扫码主路径）。
+     */
+    @JavascriptInterface
+    fun qrFeedback(kind: String?, message: String?): Boolean {
+        if (!activity.isTrustedPage()) return false
+        val text = message?.trim().orEmpty()
+        if (text.isEmpty()) return false
+        val k = when (kind) {
+            "success", "warning", "error", "info" -> kind
+            else -> "info"
+        }
+        ui { activity.showNativeScanFeedback(k, text.take(120)) }
+        return true
+    }
+
     /**
      * 回调网页的异步结果。
      *

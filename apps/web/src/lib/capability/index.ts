@@ -230,6 +230,7 @@ export const caps = {
     start: qrCap.startNativeQrScan,
     stop: qrCap.stopNativeQrScan,
     onResult: qrCap.onNativeQrEvent,
+    feedback: qrCap.sendNativeQrFeedback,
   },
 
   /* ---- 原生会话接管（后台轮询/通知的前提） ---- */
@@ -262,7 +263,7 @@ export type { CameraDecision } from './caps/camera';
 export type { GeoGuidance } from './caps/geo';
 export type { NotifyState, CalendarState, UpdateCheck, DeviceInfo, AppInfo, SettingsTarget, OpenExternalResult, ShareOutcome } from './caps/misc';
 export type { AdoptResult } from './caps/session';
-export type { NativeQrEvent } from './caps/qr';
+export type { NativeQrEvent, NativeScanFeedbackKind } from './caps/qr';
 
 /* -------------------------------------------------------------------------- */
 /* 启动时的初始化（main.tsx 调一次）                                           */

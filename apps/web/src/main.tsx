@@ -3,6 +3,7 @@ import { RouterProvider } from '@tanstack/react-router';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { OfflineBanner } from '@/components/OfflineBanner';
+import { ScanFeedbackOverlay } from '@/features/checkin/ScanFeedbackOverlay';
 import { ToastProvider } from '@/components/ui';
 import { AuthProvider } from '@/lib/auth';
 import { initCapabilityLayer } from '@/lib/capability';
@@ -47,6 +48,7 @@ createRoot(container).render(
               检测到 version.json / SW 更新后静默自动刷新。
             */}
             <OfflineBanner />
+            <ScanFeedbackOverlay />
             <RouterProvider router={router} />
           </AuthProvider>
         </ToastProvider>

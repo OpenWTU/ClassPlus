@@ -182,6 +182,16 @@
         </activity>
 
         <!--
+          原生 WeChatQRCode 扫码页（开源套件 jenly1314/WeChatQRCode 2.6.0）。
+          不导出：只由 MainActivity 的 ActivityResultLauncher 显式拉起。
+        -->
+        <activity
+            android:name=".qr.NativeQrScanActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:theme="@style/Theme.ClassPlus" />
+
+        <!--
           签到窗口闹钟。**不导出**：只有本应用的 PendingIntent 能触发；
           导出会让任何 App 都能伪造"该签到了"的提醒。
         -->
